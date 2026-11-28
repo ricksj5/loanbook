@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   Download,
   History,
   Image as ImageIcon,
@@ -42,6 +43,8 @@ interface AdvisorViewProps {
     activeId: string | null;
     sourceLabel: string | null;
   };
+  backLabel?: string;
+  onBack?: () => void;
 }
 
 const SUGGESTED_PROMPTS = [
@@ -227,7 +230,7 @@ function loadSavedAdvisorState(): StoredAdvisorState {
   }
 }
 
-export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
+export function AdvisorView({ portfolio, speech, backLabel, onBack }: AdvisorViewProps) {
   const initialState = useMemo(() => loadSavedAdvisorState(), []);
   const [sessions, setSessions] = useState<AdvisorSession[]>(initialState.sessions);
   const [activeSessionId, setActiveSessionId] = useState<string>(initialState.activeSessionId);
@@ -542,13 +545,26 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
 
   return (
     <div className="space-y-6">
-      <div>
-        <p className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
-          100% Free-Tier Gemini Chat · Offline-Capable Spoken Briefings &amp; 4K Milestone Poster Studio
-        </p>
-        <h1 className="text-2xl font-bold tracking-tight text-[#0F172A] dark:text-[#F8F7FC] mt-0.5">
-          Loan Advisor &amp; Milestone Studio
-        </h1>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
+            100% Free-Tier Gemini Chat · Offline-Capable Spoken Briefings &amp; 4K Milestone Poster Studio
+          </p>
+          <h1 className="text-2xl font-bold tracking-tight text-[#0F172A] dark:text-[#F8F7FC] mt-0.5">
+            Loan Advisor &amp; Milestone Studio
+          </h1>
+        </div>
+
+        {onBack && (
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-white dark:bg-[#131122] text-xs font-semibold text-[#334155] dark:text-[#CBD5E1] hover:border-[#6D28D9] hover:text-[#6D28D9] dark:hover:text-[#A78BFA] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to {backLabel || 'Overview'}</span>
+          </button>
+        )}
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

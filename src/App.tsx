@@ -41,11 +41,23 @@ const NAV_ITEMS: Array<{
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
+const MOBILE_NAV_ITEMS = NAV_ITEMS.filter((item) => item.id !== 'advisor');
+
+const TAB_LABELS: Record<ActiveTab, string> = {
+  overview: 'Overview',
+  schedule: 'Schedule',
+  planners: 'Planners',
+  charges: 'Charges',
+  advisor: 'Advisor',
+  settings: 'Settings',
+};
+
 export default function App() {
   const store = useLoanStore();
   const speech = useSpeechBriefing();
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [previousTab, setPreviousTab] = useState<ActiveTab>('overview');
   const [selectedLoanId, setSelectedLoanId] = useState<string>(
     store.loans[0]?.id || ''
   );
@@ -81,6 +93,23 @@ export default function App() {
       // Ignore storage errors
     }
   }, [darkMode]);
+
+  const hasOpenModal = Boolean(
+    showBulkRoi ||
+      showAddLoan ||
+      editingLoan ||
+      showAddCharge ||
+      editingExpense ||
+      rowOverrideTarget
+  );
+
+  const navigateToTab = (nextTab: ActiveTab) => {
+    if (nextTab === 'advisor' && activeTab !== 'advisor') {
+      setPreviousTab(activeTab);
+    }
+    setActiveTab(nextTab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   const handleOpenLoanSchedule = (loanId: string) => {
     setSelectedLoanId(loanId);
@@ -136,7 +165,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 data-testid={`nav-desktop-${item.id}`}
-                onClick={() => setActiveTab(item.id)}
+                onClick={() => navigateToTab(item.id)}
                 className={`w-full flex items-center gap-3 px-3.5 py-2.5 min-h-[42px] rounded-lg text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   active
                     ? 'bg-[#F5F3FF] dark:bg-[#6D28D9]/20 text-[#6D28D9] dark:text-[#A78BFA]'
@@ -214,7 +243,7 @@ export default function App() {
         </header>
 
         {/* Main Viewport Canvas */}
-        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
+        <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-36 lg:pb-24">
           {activeTab === 'overview' && (
             <OverviewView
               portfolio={store.portfolio}
@@ -265,7 +294,12 @@ export default function App() {
           )}
 
           {activeTab === 'advisor' && (
-            <AdvisorView portfolio={store.portfolio} speech={speech} />
+            <AdvisorView
+              portfolio={store.portfolio}
+              speech={speech}
+              backLabel={TAB_LABELS[previousTab]}
+              onBack={() => navigateToTab(previousTab)}
+            />
           )}
 
           {activeTab === 'settings' && (
@@ -284,12 +318,26 @@ export default function App() {
           )}
         </main>
 
-        {/* Mobile Fixed Bottom Navigation (64px) */}
+        {/* Floating Advisor Action Button — visible everywhere except Advisor itself & while modals are open */}
+        {activeTab !== 'advisor' && !hasOpenModal && (
+          <button
+            type="button"
+            data-testid="fab-advisor"
+            aria-label="Open Loan Advisor"
+            onClick={() => navigateToTab('advisor')}
+            className="fixed bottom-20 right-4 lg:bottom-6 lg:right-6 z-40 inline-flex items-center gap-2 h-12 px-4 rounded-2xl bg-[#6D28D9] hover:bg-[#5B21B6] active:scale-95 text-white text-xs font-bold shadow-lg shadow-[#6D28D9]/30 ring-1 ring-white/15 transition-all cursor-pointer"
+          >
+            <Sparkles className="w-4 h-4 shrink-0" />
+            <span>Advisor</span>
+          </button>
+        )}
+
+        {/* Mobile Fixed Bottom Navigation (64px · 5 spacious primary tabs) */}
         <nav
           aria-label="Mobile navigation"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 bg-white/95 dark:bg-[#131122]/95 backdrop-blur border-t border-[#E7E5F2] dark:border-[#25213B] grid grid-cols-6 px-0.5"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-16 bg-white/95 dark:bg-[#131122]/95 backdrop-blur border-t border-[#E7E5F2] dark:border-[#25213B] grid grid-cols-5 px-1"
         >
-          {NAV_ITEMS.map((item) => {
+          {MOBILE_NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -297,10 +345,7 @@ export default function App() {
                 key={item.id}
                 type="button"
                 data-testid={`nav-mobile-${item.id}`}
-                onClick={() => {
-                  setActiveTab(item.id);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onClick={() => navigateToTab(item.id)}
                 className={`flex flex-col items-center justify-center gap-1 min-h-[44px] text-[10px] font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   active
                     ? 'text-[#6D28D9] dark:text-[#A78BFA]'
