@@ -7,3 +7,5 @@ coverage/
 .env*
 !.env.example
 public/assets/aistudio/
+cloudflare-worker/wrangler.deploy.toml
+cloudflare-worker/.wrangler/
