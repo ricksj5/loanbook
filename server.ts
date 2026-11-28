@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'crypto';
 import express from 'express';
 import fs from 'fs';
 import http from 'http';
@@ -14,6 +15,259 @@ const distDir = path.resolve(__dirname, 'dist');
 const isProd =
   process.env.NODE_ENV === 'production' ||
   (process.env.npm_lifecycle_event === 'start' && fs.existsSync(path.join(distDir, 'index.html')));
+
+const FIREBASE_JWKS_URL =
+  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+
+function loadFirebaseProjectId(): string {
+  const fromEnv = (process.env.FIREBASE_PROJECT_ID || '').trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const raw = fs.readFileSync(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf8');
+    const parsed = JSON.parse(raw) as { projectId?: string };
+    if (parsed?.projectId) return parsed.projectId.trim();
+  } catch {
+    // Fallback if config file missing
+  }
+  return '';
+}
+
+const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
+
+interface VerifiedAuthUser {
+  uid: string;
+  email: string;
+  isOwner: boolean;
+}
+
+interface QuotaSnapshot {
+  role: 'owner' | 'user';
+  email: string;
+  unlimited: boolean;
+  limit: number | null;
+  used: number;
+  remaining: number | null;
+  globalRemaining: number | null;
+  resetsAt: string;
+}
+
+let cachedJwks: Array<Record<string, unknown>> | null = null;
+let cachedJwksExpiresAt = 0;
+const dailyCounters = new Map<string, number>();
+
+function getUtcDateKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getNextUtcMidnightIso(): string {
+  const now = new Date();
+  return new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0)
+  ).toISOString();
+}
+
+function parsePositiveInt(val: string | undefined, fallback: number): number {
+  const n = Number.parseInt(String(val ?? ''), 10);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+}
+
+function getAdminEmails(): Set<string> {
+  return new Set(
+    String(process.env.ADMIN_EMAILS || '')
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean)
+  );
+}
+
+function decodeBase64UrlJson<T>(segment: string): T {
+  const buf = Buffer.from(segment, 'base64url');
+  return JSON.parse(buf.toString('utf8')) as T;
+}
+
+async function getFirebaseJwks(): Promise<Array<Record<string, unknown>>> {
+  const now = Date.now();
+  if (cachedJwks && now < cachedJwksExpiresAt) {
+    return cachedJwks;
+  }
+  const res = await fetch(FIREBASE_JWKS_URL);
+  if (!res.ok) {
+    throw new Error('Failed to fetch Google verification keys.');
+  }
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const ttlSec = maxAgeMatch ? Math.min(Number(maxAgeMatch[1]), 21600) : 3600;
+  const data = (await res.json()) as { keys?: Array<Record<string, unknown>> };
+  cachedJwks = Array.isArray(data?.keys) ? data.keys : [];
+  cachedJwksExpiresAt = now + ttlSec * 1000;
+  return cachedJwks;
+}
+
+async function verifyFirebaseAuth(
+  req: express.Request
+): Promise<
+  | { ok: true; user: VerifiedAuthUser }
+  | { ok: false; status: number; code: string; error: string }
+> {
+  const authHeader = req.headers.authorization || '';
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  if (!match) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'AUTH_REQUIRED',
+      error: 'Please sign in with Google to use the AI Advisor.',
+    };
+  }
+
+  if (!FIREBASE_PROJECT_ID) {
+    return {
+      ok: false,
+      status: 503,
+      code: 'AUTH_NOT_CONFIGURED',
+      error: 'Firebase project ID is not configured on the server.',
+    };
+  }
+
+  const token = match[1].trim();
+  const segments = token.split('.');
+  if (segments.length !== 3) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'INVALID_TOKEN',
+      error: 'Invalid sign-in token. Please sign in again.',
+    };
+  }
+
+  const [headerB64, payloadB64, signatureB64] = segments;
+  let header: { alg?: string; kid?: string };
+  let payload: {
+    aud?: string;
+    iss?: string;
+    exp?: number;
+    iat?: number;
+    sub?: string;
+    email?: string;
+    email_verified?: boolean;
+  };
+  try {
+    header = decodeBase64UrlJson(headerB64);
+    payload = decodeBase64UrlJson(payloadB64);
+  } catch {
+    return {
+      ok: false,
+      status: 401,
+      code: 'INVALID_TOKEN',
+      error: 'Malformed sign-in token. Please sign in again.',
+    };
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (header.alg !== 'RS256' || typeof header.kid !== 'string') {
+    return { ok: false, status: 401, code: 'INVALID_TOKEN', error: 'Unsupported token algorithm.' };
+  }
+  if (
+    payload.aud !== FIREBASE_PROJECT_ID ||
+    payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`
+  ) {
+    return { ok: false, status: 401, code: 'INVALID_TOKEN', error: 'Token audience mismatch.' };
+  }
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
+    return {
+      ok: false,
+      status: 401,
+      code: 'TOKEN_EXPIRED',
+      error: 'Your sign-in session expired. Please retry or sign in again.',
+    };
+  }
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
+    return { ok: false, status: 401, code: 'INVALID_TOKEN', error: 'Invalid token timestamp.' };
+  }
+  if (typeof payload.sub !== 'string' || !payload.sub) {
+    return { ok: false, status: 401, code: 'INVALID_TOKEN', error: 'Missing user identity.' };
+  }
+  if (typeof payload.email !== 'string' || !payload.email || payload.email_verified !== true) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'EMAIL_NOT_VERIFIED',
+      error: 'A verified Google email address is required.',
+    };
+  }
+
+  let keys = await getFirebaseJwks();
+  let jwk = keys.find((k) => k.kid === header.kid);
+  if (!jwk) {
+    cachedJwks = null;
+    keys = await getFirebaseJwks();
+    jwk = keys.find((k) => k.kid === header.kid);
+  }
+  if (!jwk) {
+    return { ok: false, status: 401, code: 'INVALID_TOKEN', error: 'Signing key not recognized.' };
+  }
+
+  try {
+    const publicKey = crypto.createPublicKey({ key: jwk as crypto.JsonWebKey, format: 'jwk' });
+    const signingInput = Buffer.from(`${headerB64}.${payloadB64}`, 'utf8');
+    const signature = Buffer.from(signatureB64, 'base64url');
+    const verified = crypto.verify('RSA-SHA256', signingInput, publicKey, signature);
+    if (!verified) {
+      return { ok: false, status: 401, code: 'INVALID_TOKEN', error: 'Invalid token signature.' };
+    }
+  } catch {
+    return { ok: false, status: 401, code: 'INVALID_TOKEN', error: 'Token verification failed.' };
+  }
+
+  const email = payload.email.trim().toLowerCase();
+  const isOwner = getAdminEmails().has(email);
+
+  return {
+    ok: true,
+    user: { uid: payload.sub, email, isOwner },
+  };
+}
+
+function getQuotaSnapshot(user: VerifiedAuthUser): QuotaSnapshot {
+  const resetsAt = getNextUtcMidnightIso();
+  if (user.isOwner) {
+    return {
+      role: 'owner',
+      email: user.email,
+      unlimited: true,
+      limit: null,
+      used: 0,
+      remaining: null,
+      globalRemaining: null,
+      resetsAt,
+    };
+  }
+  const dateKey = getUtcDateKey();
+  const userLimit = parsePositiveInt(process.env.DAILY_USER_LIMIT, 5);
+  const globalLimit = parsePositiveInt(process.env.GLOBAL_DAILY_LIMIT, 150);
+  const userUsed = dailyCounters.get(`chat:u:${dateKey}:${user.uid}`) || 0;
+  const globalUsed = dailyCounters.get(`chat:g:${dateKey}`) || 0;
+  return {
+    role: 'user',
+    email: user.email,
+    unlimited: false,
+    limit: userLimit,
+    used: userUsed,
+    remaining: Math.max(0, userLimit - userUsed),
+    globalRemaining: Math.max(0, globalLimit - globalUsed),
+    resetsAt,
+  };
+}
+
+function incrementChatQuota(user: VerifiedAuthUser): QuotaSnapshot {
+  if (user.isOwner) return getQuotaSnapshot(user);
+  const dateKey = getUtcDateKey();
+  const userKey = `chat:u:${dateKey}:${user.uid}`;
+  const globalKey = `chat:g:${dateKey}`;
+  dailyCounters.set(userKey, (dailyCounters.get(userKey) || 0) + 1);
+  dailyCounters.set(globalKey, (dailyCounters.get(globalKey) || 0) + 1);
+  return getQuotaSnapshot(user);
+}
 
 const PLACEHOLDER_KEYS = new Set([
   'MY_GEMINI_API_KEY',
@@ -173,14 +427,46 @@ async function startServer() {
 
   app.get('/api/health', (_req, res) => {
     const hasKey = Boolean(getSanitizedApiKey());
-    res.json({ ok: true, aiConfigured: hasKey });
+    res.json({
+      ok: true,
+      aiConfigured: hasKey,
+      authRequired: true,
+      dailyUserLimit: parsePositiveInt(process.env.DAILY_USER_LIMIT, 5),
+      globalDailyLimit: parsePositiveInt(process.env.GLOBAL_DAILY_LIMIT, 150),
+    });
+  });
+
+  app.get('/api/quota', async (req, res) => {
+    try {
+      const authResult = await verifyFirebaseAuth(req);
+      if (!authResult.ok) {
+        return res.status(authResult.status).json({
+          code: authResult.code,
+          error: authResult.error,
+        });
+      }
+      return res.json({ quota: getQuotaSnapshot(authResult.user) });
+    } catch {
+      return res.status(503).json({
+        code: 'AUTH_UNAVAILABLE',
+        error: 'Unable to verify sign-in right now. Please try again.',
+      });
+    }
   });
 
   // Multi-turn loan advisor chat using 100% free-tier models only:
-  // - Standard: gemini-4-hydrogen (no temperature/topP/topK/thinkingBudget)
-  // - Fast: gemini-3.1-flash-lite
+  // - Owners (ADMIN_EMAILS): Unlimited + Standard (gemini-4-hydrogen) or Fast (gemini-3.1-flash-lite)
+  // - Signed-in public users: Daily cap (default 5/day, 150/day global) routed to gemini-3.1-flash-lite
   app.post('/api/chat', async (req, res) => {
     try {
+      const authResult = await verifyFirebaseAuth(req);
+      if (!authResult.ok) {
+        return res.status(authResult.status).json({
+          code: authResult.code,
+          error: authResult.error,
+        });
+      }
+
       const ai = getAIClient();
       if (!ai) {
         return res.status(503).json({
@@ -188,6 +474,25 @@ async function startServer() {
           error:
             'Gemini API key is not configured. Select a valid API key in the Settings > Secrets panel to enable the AI advisor. All offline calculators and charts continue to work normally.',
         });
+      }
+
+      const currentQuota = getQuotaSnapshot(authResult.user);
+      if (!currentQuota.unlimited) {
+        if ((currentQuota.remaining ?? 0) <= 0) {
+          return res.status(429).json({
+            code: 'USER_QUOTA_EXCEEDED',
+            error: `You've used all ${currentQuota.limit} free AI Advisor questions for today. Your quota resets at midnight UTC — all offline loan calculators remain unlimited.`,
+            quota: currentQuota,
+          });
+        }
+        if ((currentQuota.globalRemaining ?? 0) <= 0) {
+          return res.status(429).json({
+            code: 'GLOBAL_QUOTA_EXCEEDED',
+            error:
+              "Today's shared community AI quota has been reached. Resets at midnight UTC — all local loan calculators and planners still work offline.",
+            quota: currentQuota,
+          });
+        }
       }
 
       const { messages, portfolioContext, mode } = req.body as {
@@ -201,7 +506,7 @@ async function startServer() {
       }
 
       const candidateModels =
-        mode === 'fast'
+        !authResult.user.isOwner || mode === 'fast'
           ? ['gemini-3.1-flash-lite']
           : ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
 
@@ -254,7 +559,8 @@ ${portfolioContext || 'No portfolio context supplied.'}`;
         return res.status(502).json({ error: 'The advisor returned an empty response. Please try again.' });
       }
 
-      return res.json({ reply, model: usedModel });
+      const updatedQuota = incrementChatQuota(authResult.user);
+      return res.json({ reply, model: usedModel, quota: updatedQuota });
     } catch (err: unknown) {
       const parsed = parseGeminiError(err);
       console.warn(`[/api/chat] ${parsed.code} (${parsed.httpStatus})`);
@@ -265,12 +571,34 @@ ${portfolioContext || 'No portfolio context supplied.'}`;
   // Free-tier Text-to-Speech using gemini-3.8-flash-lite-tts on v1beta (unary returns complete WAV audio/wav)
   app.post('/api/tts', async (req, res) => {
     try {
+      const authResult = await verifyFirebaseAuth(req);
+      if (!authResult.ok) {
+        return res.status(authResult.status).json({
+          code: authResult.code,
+          error: authResult.error,
+        });
+      }
+
       const ai = getAIClient('v1beta');
       if (!ai) {
         return res.status(503).json({
           code: 'API_KEY_MISSING',
           error: 'Gemini API key is not configured on the server. Falling back to device voice.',
         });
+      }
+
+      if (!authResult.user.isOwner) {
+        const dateKey = getUtcDateKey();
+        const ttsKey = `tts:u:${dateKey}:${authResult.user.uid}`;
+        const ttsLimit = parsePositiveInt(process.env.DAILY_TTS_LIMIT, 10);
+        const ttsUsed = dailyCounters.get(ttsKey) || 0;
+        if (ttsUsed >= ttsLimit) {
+          return res.status(429).json({
+            code: 'TTS_QUOTA_EXCEEDED',
+            error: 'Daily Gemini voice limit reached. Using device voice.',
+          });
+        }
+        dailyCounters.set(ttsKey, ttsUsed + 1);
       }
 
       const { text, voiceName } = req.body as { text?: string; voiceName?: string };

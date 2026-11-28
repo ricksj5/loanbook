@@ -6,11 +6,14 @@ import {
   History,
   Image as ImageIcon,
   Loader2,
+  LogIn,
+  LogOut,
   MessageSquare,
   Plus,
   RefreshCw,
   RotateCcw,
   Send,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -19,6 +22,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { ChatMessage, PortfolioSummary } from '../types/loan';
+import { AuthState } from '../hooks/useAuth';
 import {
   buildApiUrl,
   getApiFetchCredentials,
@@ -33,6 +37,17 @@ import {
   renderMilestoneCardToCanvas,
 } from '../utils/milestoneCanvas';
 
+interface AdvisorQuotaInfo {
+  role: 'owner' | 'user';
+  email: string;
+  unlimited: boolean;
+  limit: number | null;
+  used: number;
+  remaining: number | null;
+  globalRemaining: number | null;
+  resetsAt: string;
+}
+
 interface AdvisorViewProps {
   portfolio: PortfolioSummary;
   speech: {
@@ -43,6 +58,7 @@ interface AdvisorViewProps {
     activeId: string | null;
     sourceLabel: string | null;
   };
+  auth: AuthState;
   backLabel?: string;
   onBack?: () => void;
 }
@@ -230,7 +246,13 @@ function loadSavedAdvisorState(): StoredAdvisorState {
   }
 }
 
-export function AdvisorView({ portfolio, speech, backLabel, onBack }: AdvisorViewProps) {
+export function AdvisorView({
+  portfolio,
+  speech,
+  auth,
+  backLabel,
+  onBack,
+}: AdvisorViewProps) {
   const initialState = useMemo(() => loadSavedAdvisorState(), []);
   const [sessions, setSessions] = useState<AdvisorSession[]>(initialState.sessions);
   const [activeSessionId, setActiveSessionId] = useState<string>(initialState.activeSessionId);
@@ -240,6 +262,7 @@ export function AdvisorView({ portfolio, speech, backLabel, onBack }: AdvisorVie
   const [chatError, setChatError] = useState<string | null>(null);
   const [needsSessionRefresh, setNeedsSessionRefresh] = useState(false);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
+  const [quota, setQuota] = useState<AdvisorQuotaInfo | null>(null);
   const threadContainerRef = useRef<HTMLDivElement | null>(null);
 
   // 1K / 2K / 4K Offline Milestone Card Studio state
@@ -270,6 +293,45 @@ export function AdvisorView({ portfolio, speech, backLabel, onBack }: AdvisorVie
   useEffect(() => {
     persistAdvisorState({ activeSessionId, sessions, draft: input });
   }, [activeSessionId, sessions, input]);
+
+  // Fetch signed-in user's daily quota status (Unlimited for Owner vs 5/day for Public)
+  useEffect(() => {
+    let cancelled = false;
+    if (!auth.user || isStaticHostWithoutApi()) {
+      setQuota(null);
+      return;
+    }
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return;
+    }
+
+    (async () => {
+      try {
+        const idToken = await auth.getIdToken();
+        if (!idToken || cancelled) return;
+        const res = await fetch(buildApiUrl('/api/quota'), {
+          method: 'GET',
+          credentials: getApiFetchCredentials(),
+          headers: {
+            Accept: 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) return;
+        const data = (await res.json()) as { quota?: AdvisorQuotaInfo };
+        if (!cancelled && data.quota) {
+          setQuota(data.quota);
+        }
+      } catch {
+        // Non-blocking quota prefetch
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.user, auth.getIdToken]);
 
   useEffect(() => {
     const container = threadContainerRef.current;
@@ -422,24 +484,42 @@ export function AdvisorView({ portfolio, speech, backLabel, onBack }: AdvisorVie
       return;
     }
 
+    if (!auth.user) {
+      setLastFailedPrompt(trimmed);
+      setChatError('Please sign in with Google to use the AI Advisor.');
+      return;
+    }
+
     setIsSending(true);
 
     try {
-      const res = await fetch(buildApiUrl('/api/chat'), {
-        method: 'POST',
-        credentials: getApiFetchCredentials(),
-        headers: {
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({
-          mode: targetMode,
-          portfolioContext,
-          messages: nextHistory
-            .filter((m) => m.id !== 'welcome')
-            .map((m) => ({ role: m.role, text: m.text })),
-        }),
-      });
+      const executeChatRequest = async (forceRefreshToken: boolean) => {
+        const idToken = await auth.getIdToken(forceRefreshToken);
+        if (!idToken) {
+          throw new Error('Your Google sign-in expired. Please sign in again.');
+        }
+        return fetch(buildApiUrl('/api/chat'), {
+          method: 'POST',
+          credentials: getApiFetchCredentials(),
+          headers: {
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify({
+            mode: quota && !quota.unlimited ? 'fast' : targetMode,
+            portfolioContext,
+            messages: nextHistory
+              .filter((m) => m.id !== 'welcome')
+              .map((m) => ({ role: m.role, text: m.text })),
+          }),
+        });
+      };
+
+      let res = await executeChatRequest(false);
+      if (res.status === 401) {
+        res = await executeChatRequest(true);
+      }
 
       const contentType = res.headers.get('content-type') || '';
       const rawText = await res.text();
@@ -461,19 +541,29 @@ export function AdvisorView({ portfolio, speech, backLabel, onBack }: AdvisorVie
         );
       }
 
-      let data: { reply?: string; model?: string; error?: string } = {};
+      let data: {
+        reply?: string;
+        model?: string;
+        error?: string;
+        quota?: AdvisorQuotaInfo;
+      } = {};
       if (trimmedBody) {
         try {
           data = JSON.parse(trimmedBody) as {
             reply?: string;
             model?: string;
             error?: string;
+            quota?: AdvisorQuotaInfo;
           };
         } catch {
           throw new Error(
             `The Advisor returned an unexpected non-JSON response (HTTP ${res.status}). Please refresh the app and try again.`
           );
         }
+      }
+
+      if (data.quota) {
+        setQuota(data.quota);
       }
 
       if (!res.ok || !data.reply) {
@@ -609,38 +699,85 @@ export function AdvisorView({ portfolio, speech, backLabel, onBack }: AdvisorVie
               </div>
             </div>
 
-            {/* Header Row 2: Active chat label + Free-tier model switcher */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] truncate min-w-0 flex-1">
-                {activeSession.title}
-              </p>
+            {/* Header Row 2: Account & Daily Quota Bar (when signed in) */}
+            {auth.user && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E7E5F2]/70 dark:border-[#25213B]/70">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-[11px] font-medium text-[#475569] dark:text-[#CBD5E1] truncate max-w-[180px] sm:max-w-[240px]">
+                    {auth.user.email}
+                  </span>
+                  {quota && (
+                    <span
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap ${
+                        quota.unlimited
+                          ? 'bg-[#ECFDF5] dark:bg-[#064E3B]/40 text-[#047857] dark:text-[#34D399]'
+                          : (quota.remaining ?? 0) > 0
+                            ? 'bg-[#F5F3FF] dark:bg-[#6D28D9]/20 text-[#6D28D9] dark:text-[#A78BFA]'
+                            : 'bg-[#FEF2F2] dark:bg-[#450A0A]/40 text-[#BE123C] dark:text-[#FCA5A5]'
+                      }`}
+                    >
+                      {quota.unlimited
+                        ? 'Unlimited · Owner'
+                        : `${quota.remaining ?? 0}/${quota.limit ?? 5} left today`}
+                    </span>
+                  )}
+                </div>
 
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#0B0A14] border border-[#E7E5F2] dark:border-[#25213B] shrink-0">
                 <button
                   type="button"
-                  onClick={() => setMode('standard')}
-                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                    mode === 'standard'
-                      ? 'bg-white dark:bg-[#25213B] text-[#6D28D9] dark:text-[#A78BFA]'
-                      : 'text-[#64748B]'
-                  }`}
+                  onClick={() => {
+                    setQuota(null);
+                    void auth.signOut();
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#64748B] dark:text-[#94A3B8] hover:text-[#E11D48] transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  Standard Advisor
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMode('fast')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                    mode === 'fast'
-                      ? 'bg-white dark:bg-[#25213B] text-[#6D28D9] dark:text-[#A78BFA]'
-                      : 'text-[#64748B]'
-                  }`}
-                >
-                  <Zap className="w-3 h-3" />
-                  <span>Fast Q&amp;A</span>
+                  <LogOut className="w-3 h-3" />
+                  <span>Sign out</span>
                 </button>
               </div>
-            </div>
+            )}
+
+            {/* Header Row 3: Active chat label + Model switcher */}
+            {auth.user && (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] truncate min-w-0 flex-1">
+                  {activeSession.title}
+                </p>
+
+                {quota && !quota.unlimited ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#F1F5F9] dark:bg-[#0B0A14] border border-[#E7E5F2] dark:border-[#25213B] text-[11px] font-semibold text-[#6D28D9] dark:text-[#A78BFA] whitespace-nowrap shrink-0">
+                    <Zap className="w-3 h-3" />
+                    <span>Fast Q&amp;A (Free)</span>
+                  </span>
+                ) : (
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#0B0A14] border border-[#E7E5F2] dark:border-[#25213B] shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setMode('standard')}
+                      className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        mode === 'standard'
+                          ? 'bg-white dark:bg-[#25213B] text-[#6D28D9] dark:text-[#A78BFA]'
+                          : 'text-[#64748B]'
+                      }`}
+                    >
+                      Standard Advisor
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMode('fast')}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                        mode === 'fast'
+                          ? 'bg-white dark:bg-[#25213B] text-[#6D28D9] dark:text-[#A78BFA]'
+                          : 'text-[#64748B]'
+                      }`}
+                    >
+                      <Zap className="w-3 h-3" />
+                      <span>Fast Q&amp;A</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Collapsible Multi-Chat History Panel */}
@@ -820,46 +957,99 @@ export function AdvisorView({ portfolio, speech, backLabel, onBack }: AdvisorVie
             )}
           </div>
 
-          {/* Suggested Prompts */}
-          <div className="px-4 py-2.5 border-t border-[#E7E5F2] dark:border-[#25213B] flex items-center gap-2 overflow-x-auto no-scrollbar">
-            {SUGGESTED_PROMPTS.map((q) => (
-              <button
-                key={q}
-                type="button"
-                onClick={() => void sendMessage(q)}
-                disabled={isSending}
-                className="px-3 py-1.5 rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-[#F8F7FC] dark:bg-[#0B0A14] text-[11px] font-medium text-[#334155] dark:text-[#CBD5E1] hover:border-[#6D28D9] whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {q}
-              </button>
-            ))}
-          </div>
+          {/* Sign-In Gate vs Authenticated Chat Input */}
+          {!auth.user ? (
+            <div className="p-5 border-t border-[#E7E5F2] dark:border-[#25213B] bg-[#F8F7FC] dark:bg-[#0B0A14] space-y-3">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-[#0F172A] dark:text-[#F8F7FC]">
+                    Sign in with Google to ask the AI Advisor
+                  </p>
+                  <p className="text-[11px] leading-relaxed text-[#64748B] dark:text-[#94A3B8]">
+                    Includes 5 free questions per day to protect shared AI capacity. Your loan accounts and schedules always remain 100% private on your device.
+                  </p>
+                </div>
+              </div>
 
-          {/* Input Bar */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void sendMessage(input);
-            }}
-            className="p-3 border-t border-[#E7E5F2] dark:border-[#25213B] flex items-center gap-2"
-          >
-            <input
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask about your loans, prepayments, or ROI strategy..."
-              className="flex-1 px-3.5 py-2.5 min-h-[42px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-[#F8F7FC] dark:bg-[#0B0A14] text-sm text-[#0F172A] dark:text-[#F8F7FC] focus:outline-none focus:border-[#6D28D9]"
-            />
-            <button
-              type="submit"
-              disabled={!input.trim() || isSending}
-              aria-label="Send message"
-              className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-lg bg-[#6D28D9] text-white text-xs font-semibold hover:bg-[#5B21B6] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>Ask</span>
-            </button>
-          </form>
+              {auth.authError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-lg bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#E11D48]/30 text-[11px] text-[#991B1B] dark:text-[#FCA5A5] leading-relaxed"
+                >
+                  {auth.authError}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void auth.signInWithGoogle()}
+                disabled={auth.loading || auth.isSigningIn}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg bg-[#6D28D9] hover:bg-[#5B21B6] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {auth.isSigningIn ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LogIn className="w-4 h-4" />
+                )}
+                <span>{auth.isSigningIn ? 'Signing in...' : 'Continue with Google'}</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              {/* Suggested Prompts */}
+              <div className="px-4 py-2.5 border-t border-[#E7E5F2] dark:border-[#25213B] flex items-center gap-2 overflow-x-auto no-scrollbar">
+                {SUGGESTED_PROMPTS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => void sendMessage(q)}
+                    disabled={
+                      isSending || Boolean(quota && !quota.unlimited && (quota.remaining ?? 0) <= 0)
+                    }
+                    className="px-3 py-1.5 rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-[#F8F7FC] dark:bg-[#0B0A14] text-[11px] font-medium text-[#334155] dark:text-[#CBD5E1] hover:border-[#6D28D9] whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40"
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+
+              {/* Input Bar */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void sendMessage(input);
+                }}
+                className="p-3 border-t border-[#E7E5F2] dark:border-[#25213B] flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  disabled={Boolean(quota && !quota.unlimited && (quota.remaining ?? 0) <= 0)}
+                  placeholder={
+                    quota && !quota.unlimited && (quota.remaining ?? 0) <= 0
+                      ? 'Daily limit reached — resets at midnight UTC'
+                      : 'Ask about your loans, prepayments, or ROI strategy...'
+                  }
+                  className="flex-1 px-3.5 py-2.5 min-h-[42px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-[#F8F7FC] dark:bg-[#0B0A14] text-sm text-[#0F172A] dark:text-[#F8F7FC] focus:outline-none focus:border-[#6D28D9] disabled:opacity-50"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    !input.trim() ||
+                    isSending ||
+                    Boolean(quota && !quota.unlimited && (quota.remaining ?? 0) <= 0)
+                  }
+                  aria-label="Send message"
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[42px] rounded-lg bg-[#6D28D9] text-white text-xs font-semibold hover:bg-[#5B21B6] disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Ask</span>
+                </button>
+              </form>
+            </>
+          )}
         </section>
 
         {/* 100% Free & Offline 1K / 2K / 4K Milestone Card Studio */}

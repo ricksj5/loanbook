@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { ActiveTab, LoanAccount, LoanExpense, ScheduleRow } from './types/loan';
 import { useLoanStore } from './hooks/useLoanStore';
+import { useAuth } from './hooks/useAuth';
 import { useSpeechBriefing } from './hooks/useSpeechBriefing';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAStatus';
 import { OverviewView } from './components/OverviewView';
@@ -54,7 +55,8 @@ const TAB_LABELS: Record<ActiveTab, string> = {
 
 export default function App() {
   const store = useLoanStore();
-  const speech = useSpeechBriefing();
+  const auth = useAuth();
+  const speech = useSpeechBriefing(auth.getIdToken);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
   const [previousTab, setPreviousTab] = useState<ActiveTab>('overview');
@@ -297,6 +299,7 @@ export default function App() {
             <AdvisorView
               portfolio={store.portfolio}
               speech={speech}
+              auth={auth}
               backLabel={TAB_LABELS[previousTab]}
               onBack={() => navigateToTab(previousTab)}
             />

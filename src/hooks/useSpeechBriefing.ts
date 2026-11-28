@@ -5,7 +5,7 @@ import {
   isStaticHostWithoutApi,
 } from '../utils/apiUrl';
 
-export function useSpeechBriefing() {
+export function useSpeechBriefing(getIdToken?: (forceRefresh?: boolean) => Promise<string | null>) {
   const [isLoading, setIsLoading] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -74,6 +74,12 @@ export function useSpeechBriefing() {
         return;
       }
 
+      const idToken = getIdToken ? await getIdToken() : null;
+      if (!idToken) {
+        speakWithWebSpeech(text, id);
+        return;
+      }
+
       try {
         const res = await fetch(buildApiUrl('/api/tts'), {
           method: 'POST',
@@ -81,6 +87,7 @@ export function useSpeechBriefing() {
           headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json',
+            Authorization: `Bearer ${idToken}`,
           },
           body: JSON.stringify({ text, voiceName: 'Kore' }),
         });
@@ -117,7 +124,7 @@ export function useSpeechBriefing() {
         speakWithWebSpeech(text, id);
       }
     },
-    [activeId, isPlaying, speakWithWebSpeech, stop]
+    [activeId, getIdToken, isPlaying, speakWithWebSpeech, stop]
   );
 
   return {
