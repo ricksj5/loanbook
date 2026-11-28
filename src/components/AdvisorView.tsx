@@ -2,8 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Download,
+  History,
   Image as ImageIcon,
   Loader2,
+  MessageSquare,
+  Plus,
   RefreshCw,
   RotateCcw,
   Send,
@@ -11,6 +14,7 @@ import {
   Square,
   Trash2,
   Volume2,
+  X,
   Zap,
 } from 'lucide-react';
 import { ChatMessage, PortfolioSummary } from '../types/loan';
@@ -48,7 +52,23 @@ const SUGGESTED_PROMPTS = [
 ];
 
 const ADVISOR_CHAT_STORAGE_KEY = 'kistbook.advisorChat.v1';
+const MAX_STORED_SESSIONS = 20;
 const MAX_STORED_MESSAGES = 40;
+
+interface AdvisorSession {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  mode: 'standard' | 'fast';
+  messages: ChatMessage[];
+}
+
+interface StoredAdvisorState {
+  activeSessionId: string;
+  sessions: AdvisorSession[];
+  draft: string;
+}
 
 function createWelcomeMessage(): ChatMessage {
   return {
@@ -60,14 +80,79 @@ function createWelcomeMessage(): ChatMessage {
   };
 }
 
-function loadSavedAdvisorState(): {
-  mode: 'standard' | 'fast';
-  messages: ChatMessage[];
-  draft: string;
-} {
-  const fallback = {
-    mode: 'standard' as const,
+function createNewSession(mode: 'standard' | 'fast' = 'standard'): AdvisorSession {
+  const now = Date.now();
+  return {
+    id: `chat-${now}-${Math.random().toString(36).slice(2, 6)}`,
+    title: 'New Chat',
+    createdAt: now,
+    updatedAt: now,
+    mode,
     messages: [createWelcomeMessage()],
+  };
+}
+
+function deriveSessionTitle(prompt: string): string {
+  const cleaned = prompt.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return 'New Chat';
+  return cleaned.length > 44 ? `${cleaned.slice(0, 43)}…` : cleaned;
+}
+
+function formatSessionTimestamp(ts: number): string {
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  if (sameDay) {
+    return d.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  }
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+}
+
+function sanitizeMessages(rawMessages: unknown): ChatMessage[] {
+  if (!Array.isArray(rawMessages)) return [createWelcomeMessage()];
+  const valid = rawMessages.filter(
+    (m): m is ChatMessage =>
+      Boolean(m) &&
+      typeof m === 'object' &&
+      typeof (m as ChatMessage).id === 'string' &&
+      ((m as ChatMessage).role === 'user' || (m as ChatMessage).role === 'model') &&
+      typeof (m as ChatMessage).text === 'string'
+  );
+  return valid.length > 0 ? valid : [createWelcomeMessage()];
+}
+
+function trimSessionMessages(messages: ChatMessage[]): ChatMessage[] {
+  if (messages.length <= MAX_STORED_MESSAGES) return messages;
+  return [messages[0], ...messages.slice(-(MAX_STORED_MESSAGES - 1))];
+}
+
+function persistAdvisorState(state: StoredAdvisorState): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const trimmedSessions = state.sessions
+      .slice(0, MAX_STORED_SESSIONS)
+      .map((s) => ({ ...s, messages: trimSessionMessages(s.messages) }));
+    window.localStorage.setItem(
+      ADVISOR_CHAT_STORAGE_KEY,
+      JSON.stringify({
+        activeSessionId: state.activeSessionId,
+        sessions: trimmedSessions,
+        draft: state.draft,
+      })
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function loadSavedAdvisorState(): StoredAdvisorState {
+  const initialSession = createNewSession('standard');
+  const fallback: StoredAdvisorState = {
+    activeSessionId: initialSession.id,
+    sessions: [initialSession],
     draft: '',
   };
   if (typeof window === 'undefined') return fallback;
@@ -75,27 +160,68 @@ function loadSavedAdvisorState(): {
     const raw = window.localStorage.getItem(ADVISOR_CHAT_STORAGE_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as {
+      activeSessionId?: unknown;
+      sessions?: unknown;
       mode?: unknown;
       messages?: unknown;
       draft?: unknown;
     };
-    const mode = parsed.mode === 'fast' ? 'fast' : 'standard';
     const draft = typeof parsed.draft === 'string' ? parsed.draft : '';
-    const validMessages = Array.isArray(parsed.messages)
-      ? parsed.messages.filter(
-          (m): m is ChatMessage =>
-            Boolean(m) &&
-            typeof m === 'object' &&
-            typeof (m as ChatMessage).id === 'string' &&
-            ((m as ChatMessage).role === 'user' || (m as ChatMessage).role === 'model') &&
-            typeof (m as ChatMessage).text === 'string'
-        )
-      : [];
-    return {
-      mode,
-      messages: validMessages.length > 0 ? validMessages : [createWelcomeMessage()],
-      draft,
-    };
+
+    // Multi-session v2 format
+    if (Array.isArray(parsed.sessions) && parsed.sessions.length > 0) {
+      const validSessions: AdvisorSession[] = parsed.sessions
+        .filter((s): s is Record<string, unknown> => Boolean(s) && typeof s === 'object')
+        .map((s) => {
+          const msgs = sanitizeMessages(s.messages);
+          const firstUserMsg = msgs.find((m) => m.role === 'user')?.text;
+          const now = Date.now();
+          return {
+            id: typeof s.id === 'string' && s.id ? s.id : `chat-${now}-${Math.random().toString(36).slice(2, 6)}`,
+            title:
+              typeof s.title === 'string' && s.title.trim()
+                ? s.title.trim()
+                : firstUserMsg
+                  ? deriveSessionTitle(firstUserMsg)
+                  : 'New Chat',
+            createdAt: typeof s.createdAt === 'number' ? s.createdAt : now,
+            updatedAt: typeof s.updatedAt === 'number' ? s.updatedAt : now,
+            mode: s.mode === 'fast' ? 'fast' : 'standard',
+            messages: msgs,
+          };
+        });
+
+      if (validSessions.length > 0) {
+        const activeId =
+          typeof parsed.activeSessionId === 'string' &&
+          validSessions.some((s) => s.id === parsed.activeSessionId)
+            ? parsed.activeSessionId
+            : validSessions[0].id;
+        return { activeSessionId: activeId, sessions: validSessions, draft };
+      }
+    }
+
+    // Seamless migration from single-thread v1 format
+    if (Array.isArray(parsed.messages)) {
+      const msgs = sanitizeMessages(parsed.messages);
+      const firstUserMsg = msgs.find((m) => m.role === 'user')?.text;
+      const now = Date.now();
+      const migrated: AdvisorSession = {
+        id: `chat-${now}`,
+        title: firstUserMsg ? deriveSessionTitle(firstUserMsg) : 'New Chat',
+        createdAt: msgs[0]?.timestamp || now,
+        updatedAt: msgs[msgs.length - 1]?.timestamp || now,
+        mode: parsed.mode === 'fast' ? 'fast' : 'standard',
+        messages: msgs,
+      };
+      return {
+        activeSessionId: migrated.id,
+        sessions: [migrated],
+        draft,
+      };
+    }
+
+    return fallback;
   } catch {
     return fallback;
   }
@@ -103,8 +229,9 @@ function loadSavedAdvisorState(): {
 
 export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
   const initialState = useMemo(() => loadSavedAdvisorState(), []);
-  const [mode, setMode] = useState<'standard' | 'fast'>(initialState.mode);
-  const [messages, setMessages] = useState<ChatMessage[]>(initialState.messages);
+  const [sessions, setSessions] = useState<AdvisorSession[]>(initialState.sessions);
+  const [activeSessionId, setActiveSessionId] = useState<string>(initialState.activeSessionId);
+  const [showHistory, setShowHistory] = useState(false);
   const [input, setInput] = useState(initialState.draft);
   const [isSending, setIsSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
@@ -119,42 +246,105 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
   const [customTitle, setCustomTitle] = useState('Debt-Free Journey Milestone');
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
+    [sessions, activeSessionId]
+  );
+
+  const mode = activeSession.mode;
+  const messages = activeSession.messages;
+  const savedChatsCount = useMemo(
+    () => sessions.filter((s) => s.messages.some((m) => m.role === 'user')).length,
+    [sessions]
+  );
+
   const portfolioContext = useMemo(
     () => buildPortfolioPromptContext(portfolio),
     [portfolio]
   );
 
-  // Persist conversation, mode, and draft across tab switches & reloads
+  // Persist all chat sessions, active selection, and draft across tab switches & reloads
   useEffect(() => {
-    try {
-      const trimmedMessages =
-        messages.length > MAX_STORED_MESSAGES
-          ? [messages[0], ...messages.slice(-(MAX_STORED_MESSAGES - 1))]
-          : messages;
-      window.localStorage.setItem(
-        ADVISOR_CHAT_STORAGE_KEY,
-        JSON.stringify({ mode, messages: trimmedMessages, draft: input })
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [mode, messages, input]);
+    persistAdvisorState({ activeSessionId, sessions, draft: input });
+  }, [activeSessionId, sessions, input]);
 
   useEffect(() => {
     const container = threadContainerRef.current;
     if (container) {
       container.scrollTop = container.scrollHeight;
     }
-  }, [messages, isSending]);
+  }, [activeSessionId, messages.length, isSending]);
 
-  const handleClearChat = () => {
+  const setMode = (nextMode: 'standard' | 'fast') => {
+    setSessions((prev) =>
+      prev.map((s) => (s.id === activeSession.id ? { ...s, mode: nextMode } : s))
+    );
+  };
+
+  const handleNewChat = () => {
+    if (isSending) return;
     speech.stop();
-    const fresh = [createWelcomeMessage()];
-    setMessages(fresh);
+    setChatError(null);
+    setNeedsSessionRefresh(false);
+    setLastFailedPrompt(null);
+    setShowHistory(false);
+
+    // If an empty "New Chat" already exists, switch to it instead of duplicating empty chats
+    const existingEmpty = sessions.find((s) => !s.messages.some((m) => m.role === 'user'));
+    if (existingEmpty) {
+      setActiveSessionId(existingEmpty.id);
+      return;
+    }
+
+    const fresh = createNewSession(mode);
+    setSessions((prev) => [fresh, ...prev].slice(0, MAX_STORED_SESSIONS));
+    setActiveSessionId(fresh.id);
+  };
+
+  const handleSelectSession = (sessionId: string) => {
+    if (sessionId === activeSession.id) {
+      setShowHistory(false);
+      return;
+    }
+    speech.stop();
+    setActiveSessionId(sessionId);
+    setChatError(null);
+    setNeedsSessionRefresh(false);
+    setLastFailedPrompt(null);
+    setShowHistory(false);
+  };
+
+  const handleDeleteSession = (sessionId: string) => {
+    speech.stop();
+    setChatError(null);
+    setNeedsSessionRefresh(false);
+    setLastFailedPrompt(null);
+
+    setSessions((prev) => {
+      const remaining = prev.filter((s) => s.id !== sessionId);
+      if (remaining.length === 0) {
+        const fresh = createNewSession(mode);
+        setActiveSessionId(fresh.id);
+        return [fresh];
+      }
+      if (sessionId === activeSession.id) {
+        setActiveSessionId(remaining[0].id);
+      }
+      return remaining;
+    });
+  };
+
+  const handleClearAllChats = () => {
+    if (isSending) return;
+    speech.stop();
+    const fresh = createNewSession(mode);
+    setSessions([fresh]);
+    setActiveSessionId(fresh.id);
     setInput('');
     setChatError(null);
     setNeedsSessionRefresh(false);
     setLastFailedPrompt(null);
+    setShowHistory(false);
     try {
       window.localStorage.removeItem(ADVISOR_CHAT_STORAGE_KEY);
     } catch {
@@ -177,20 +367,36 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
     const trimmed = promptText.trim();
     if (!trimmed || isSending) return;
 
+    const targetSessionId = activeSession.id;
+    const targetMode = activeSession.mode;
+    const now = Date.now();
     const nextHistory = isRetry
-      ? messages
+      ? activeSession.messages
       : [
-          ...messages,
+          ...activeSession.messages,
           {
-            id: `user-${Date.now()}`,
+            id: `user-${now}`,
             role: 'user' as const,
             text: trimmed,
-            timestamp: Date.now(),
+            timestamp: now,
           },
         ];
 
+    const hasPriorUserMessage = activeSession.messages.some((m) => m.role === 'user');
+    const nextTitle =
+      !hasPriorUserMessage || activeSession.title === 'New Chat'
+        ? deriveSessionTitle(trimmed)
+        : activeSession.title;
+
     if (!isRetry) {
-      setMessages(nextHistory);
+      setSessions((prev) => {
+        const updated = prev.map((s) =>
+          s.id === targetSessionId
+            ? { ...s, title: nextTitle, updatedAt: now, messages: nextHistory }
+            : s
+        );
+        return updated.sort((a, b) => b.updatedAt - a.updatedAt);
+      });
       setInput('');
     }
     setChatError(null);
@@ -224,7 +430,7 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          mode,
+          mode: targetMode,
           portfolioContext,
           messages: nextHistory
             .filter((m) => m.id !== 'welcome')
@@ -271,27 +477,40 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
         throw new Error(data.error || `Advisor request failed (HTTP ${res.status}).`);
       }
 
+      const replyNow = Date.now();
       const replyMessage: ChatMessage = {
-        id: `model-${Date.now()}`,
+        id: `model-${replyNow}`,
         role: 'model',
         text: data.reply!,
         model: data.model,
-        timestamp: Date.now(),
+        timestamp: replyNow,
       };
       const updatedThread = [...nextHistory, replyMessage];
-      try {
-        const trimmedMessages =
-          updatedThread.length > MAX_STORED_MESSAGES
-            ? [updatedThread[0], ...updatedThread.slice(-(MAX_STORED_MESSAGES - 1))]
-            : updatedThread;
-        window.localStorage.setItem(
-          ADVISOR_CHAT_STORAGE_KEY,
-          JSON.stringify({ mode, messages: trimmedMessages, draft: '' })
-        );
-      } catch {
-        // Ignore storage quota errors
-      }
-      setMessages(updatedThread);
+
+      // Persist directly against latest localStorage state so replies survive tab switches
+      const latestSaved = loadSavedAdvisorState();
+      const mergedSessions = latestSaved.sessions
+        .map((s) =>
+          s.id === targetSessionId
+            ? { ...s, title: nextTitle, updatedAt: replyNow, messages: updatedThread }
+            : s
+        )
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      persistAdvisorState({
+        activeSessionId: latestSaved.activeSessionId,
+        sessions: mergedSessions,
+        draft: latestSaved.draft,
+      });
+
+      setSessions((prev) =>
+        prev
+          .map((s) =>
+            s.id === targetSessionId
+              ? { ...s, title: nextTitle, updatedAt: replyNow, messages: updatedThread }
+              : s
+          )
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+      );
     } catch (err) {
       setLastFailedPrompt(trimmed);
       setChatError(
@@ -335,21 +554,56 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
         {/* Multi-Turn Free-Tier Gemini Loan Advisor */}
         <section className="xl:col-span-7 bg-white dark:bg-[#131122] border border-[#E7E5F2] dark:border-[#25213B] rounded-xl flex flex-col overflow-hidden">
-          <div className="p-4 border-b border-[#E7E5F2] dark:border-[#25213B] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Sparkles className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" />
-              <h2 className="text-sm font-bold text-[#0F172A] dark:text-[#F8F7FC]">
-                Portfolio Strategy Chat
-              </h2>
+          <div className="p-4 border-b border-[#E7E5F2] dark:border-[#25213B] space-y-3">
+            {/* Header Row 1: Title + History & New Chat controls */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Sparkles className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0" />
+                <h2 className="text-sm font-bold text-[#0F172A] dark:text-[#F8F7FC] truncate">
+                  Portfolio Strategy Chat
+                </h2>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setShowHistory((open) => !open)}
+                  aria-expanded={showHistory}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border transition-colors whitespace-nowrap cursor-pointer ${
+                    showHistory
+                      ? 'bg-[#F5F3FF] dark:bg-[#6D28D9]/20 border-[#6D28D9]/40 text-[#6D28D9] dark:text-[#A78BFA]'
+                      : 'border-[#E7E5F2] dark:border-[#25213B] text-[#475569] dark:text-[#CBD5E1] hover:border-[#6D28D9]/50'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5" />
+                  <span>
+                    History{savedChatsCount > 0 ? ` (${savedChatsCount})` : ''}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleNewChat}
+                  disabled={isSending}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg bg-[#6D28D9] text-white hover:bg-[#5B21B6] transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>New Chat</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2 flex-wrap">
-              {/* Free-tier model switcher: gemini-4-hydrogen vs gemini-3.1-flash-lite */}
-              <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#0B0A14] border border-[#E7E5F2] dark:border-[#25213B]">
+            {/* Header Row 2: Active chat label + Free-tier model switcher */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs text-[#64748B] dark:text-[#94A3B8] truncate min-w-0 flex-1">
+                {activeSession.title}
+              </p>
+
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#0B0A14] border border-[#E7E5F2] dark:border-[#25213B] shrink-0">
                 <button
                   type="button"
                   onClick={() => setMode('standard')}
-                  className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                     mode === 'standard'
                       ? 'bg-white dark:bg-[#25213B] text-[#6D28D9] dark:text-[#A78BFA]'
                       : 'text-[#64748B]'
@@ -360,7 +614,7 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
                 <button
                   type="button"
                   onClick={() => setMode('fast')}
-                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
                     mode === 'fast'
                       ? 'bg-white dark:bg-[#25213B] text-[#6D28D9] dark:text-[#A78BFA]'
                       : 'text-[#64748B]'
@@ -370,22 +624,99 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
                   <span>Fast Q&amp;A</span>
                 </button>
               </div>
-
-              {messages.length > 1 && (
-                <button
-                  type="button"
-                  onClick={handleClearChat}
-                  disabled={isSending}
-                  aria-label="Clear chat history"
-                  title="Clear chat history"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border border-[#E7E5F2] dark:border-[#25213B] text-[#64748B] dark:text-[#94A3B8] hover:text-[#E11D48] hover:border-[#E11D48]/40 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                  <span>Clear</span>
-                </button>
-              )}
             </div>
           </div>
+
+          {/* Collapsible Multi-Chat History Panel */}
+          {showHistory && (
+            <div className="border-b border-[#E7E5F2] dark:border-[#25213B] bg-[#F8F7FC] dark:bg-[#0B0A14] p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2 px-1">
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-[#64748B] dark:text-[#94A3B8]">
+                  Saved Chats ({sessions.length}/{MAX_STORED_SESSIONS})
+                </p>
+                <div className="flex items-center gap-2">
+                  {savedChatsCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAllChats}
+                      disabled={isSending}
+                      className="text-[11px] font-semibold text-[#E11D48] hover:underline cursor-pointer disabled:opacity-40"
+                    >
+                      Clear all
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowHistory(false)}
+                    aria-label="Close chat history"
+                    className="p-1 rounded text-[#64748B] hover:text-[#0F172A] dark:hover:text-[#F8F7FC] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-[210px] overflow-y-auto thin-scrollbar space-y-1.5">
+                {sessions.map((session) => {
+                  const isActive = session.id === activeSession.id;
+                  const userTurns = session.messages.filter((m) => m.role === 'user').length;
+                  return (
+                    <div
+                      key={session.id}
+                      className={`flex items-center justify-between gap-2 rounded-lg border px-2.5 py-2 transition-colors ${
+                        isActive
+                          ? 'bg-white dark:bg-[#131122] border-[#6D28D9]/50'
+                          : 'bg-white/60 dark:bg-[#131122]/60 border-[#E7E5F2] dark:border-[#25213B] hover:border-[#6D28D9]/40'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSelectSession(session.id)}
+                        className="flex items-start gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <MessageSquare
+                          className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
+                            isActive
+                              ? 'text-[#6D28D9] dark:text-[#A78BFA]'
+                              : 'text-[#94A3B8]'
+                          }`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={`text-xs font-semibold truncate ${
+                              isActive
+                                ? 'text-[#6D28D9] dark:text-[#A78BFA]'
+                                : 'text-[#0F172A] dark:text-[#F8F7FC]'
+                            }`}
+                          >
+                            {session.title}
+                          </p>
+                          <p className="text-[10px] text-[#64748B] dark:text-[#94A3B8] mt-0.5">
+                            {userTurns === 0
+                              ? 'No messages yet'
+                              : `${userTurns} ${userTurns === 1 ? 'question' : 'questions'}`}
+                            {' · '}
+                            {formatSessionTimestamp(session.updatedAt)}
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSession(session.id)}
+                        disabled={isSending && isActive}
+                        aria-label={`Delete chat ${session.title}`}
+                        title="Delete chat"
+                        className="p-1.5 rounded-md text-[#94A3B8] hover:text-[#E11D48] hover:bg-[#FEF2F2] dark:hover:bg-[#450A0A]/40 transition-colors shrink-0 cursor-pointer disabled:opacity-40"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Scrollable Thread */}
           <div
