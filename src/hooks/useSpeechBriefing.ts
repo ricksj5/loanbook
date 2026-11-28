@@ -1,4 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  buildApiUrl,
+  getApiFetchCredentials,
+  isStaticHostWithoutApi,
+} from '../utils/apiUrl';
 
 export function useSpeechBriefing() {
   const [isLoading, setIsLoading] = useState(false);
@@ -63,16 +68,16 @@ export function useSpeechBriefing() {
       setIsLoading(true);
       setActiveId(id);
 
-      // If offline, immediately use browser speech synthesis
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      // If offline or hosted statically without an API proxy, immediately use browser speech synthesis
+      if ((typeof navigator !== 'undefined' && !navigator.onLine) || isStaticHostWithoutApi()) {
         speakWithWebSpeech(text, id);
         return;
       }
 
       try {
-        const res = await fetch('/api/tts', {
+        const res = await fetch(buildApiUrl('/api/tts'), {
           method: 'POST',
-          credentials: 'include',
+          credentials: getApiFetchCredentials(),
           headers: {
             'Content-Type': 'application/json',
             Accept: 'application/json',

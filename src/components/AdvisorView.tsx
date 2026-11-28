@@ -13,6 +13,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { ChatMessage, PortfolioSummary } from '../types/loan';
+import {
+  buildApiUrl,
+  getApiFetchCredentials,
+  isStaticHostWithoutApi,
+} from '../utils/apiUrl';
 import { buildPortfolioPromptContext } from '../utils/loanEngine';
 import {
   getCanvasDimensions,
@@ -118,12 +123,20 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
       return;
     }
 
+    if (isStaticHostWithoutApi()) {
+      setLastFailedPrompt(trimmed);
+      setChatError(
+        'AI Advisor proxy is not connected on this GitHub Pages site yet. Add your Cloudflare Worker URL as the VITE_API_BASE_URL repository variable in GitHub and re-run the deploy workflow.'
+      );
+      return;
+    }
+
     setIsSending(true);
 
     try {
-      const res = await fetch('/api/chat', {
+      const res = await fetch(buildApiUrl('/api/chat'), {
         method: 'POST',
-        credentials: 'include',
+        credentials: getApiFetchCredentials(),
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
