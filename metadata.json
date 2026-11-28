@@ -1,0 +1,6 @@
+{
+  "name": "KistBook",
+  "description": "Local-first Indian loan EMI, floating ROI, prepayment, and charges ledger for tracking your home, top-up, personal, and car loans in INR.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
