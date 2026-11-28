@@ -21,6 +21,7 @@ import {
   parseExcelArrayBuffer,
 } from '../utils/sheetParser';
 import { usePWAInstall } from '../hooks/usePWAInstall';
+import { ClearDataWarningModal } from './ClearDataWarningModal';
 
 interface SettingsViewProps {
   loans: LoanAccount[];
@@ -55,7 +56,7 @@ export function SettingsView({
   const [pasteCsv, setPasteCsv] = useState('');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [confirmDemo, setConfirmDemo] = useState(false);
-  const [confirmClear, setConfirmClear] = useState(false);
+  const [showClearModal, setShowClearModal] = useState(false);
 
   const excelInputRef = useRef<HTMLInputElement | null>(null);
   const jsonInputRef = useRef<HTMLInputElement | null>(null);
@@ -116,16 +117,18 @@ export function SettingsView({
     }
   };
 
-  const handleDownloadBackup = () => {
+  const handleDownloadBackup = (): string => {
     const json = onExportJson();
+    const fileName = `loanbook-backup-${new Date().toISOString().slice(0, 10)}.json`;
     const blob = new Blob([json], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `loanbook-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = fileName;
     a.click();
     URL.revokeObjectURL(url);
     setStatusMessage('Downloaded complete local JSON backup.');
+    return fileName;
   };
 
   const handleRestoreJson = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -462,7 +465,6 @@ export function SettingsView({
                     data-testid="load-sample-demo-btn"
                     onClick={() => {
                       setConfirmDemo(true);
-                      setConfirmClear(false);
                     }}
                     className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[40px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] text-xs font-semibold text-[#0F172A] dark:text-[#F8F7FC] hover:text-[#6D28D9] hover:border-[#6D28D9]/40 whitespace-nowrap cursor-pointer"
                   >
@@ -493,42 +495,19 @@ export function SettingsView({
                   </div>
                 )}
 
-                {!confirmClear ? (
-                  <button
-                    type="button"
-                    data-testid="clear-all-data-btn"
-                    onClick={() => {
-                      setConfirmClear(true);
-                      setConfirmDemo(false);
-                    }}
-                    className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[40px] rounded-lg border border-[#E11D48]/30 text-xs font-semibold text-[#E11D48] dark:text-[#FB7185] hover:bg-[#FEF2F2] dark:hover:bg-[#7F1D1D]/20 whitespace-nowrap cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Clear All Data</span>
-                  </button>
-                ) : (
-                  <div className="inline-flex items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="confirm-clear-all-btn"
-                      onClick={() => {
-                        onClearAll();
-                        setConfirmClear(false);
-                        setStatusMessage('Cleared all local loans and charges from this device.');
-                      }}
-                      className="px-3.5 py-2 min-h-[40px] rounded-lg bg-[#E11D48] text-white text-xs font-semibold cursor-pointer"
-                    >
-                      Confirm Clear All
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmClear(false)}
-                      className="px-3 py-2 min-h-[40px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] text-xs font-medium text-[#64748B] cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                )}
+                <button
+                  type="button"
+                  data-testid="clear-all-data-btn"
+                  disabled={loans.length === 0 && expenses.length === 0}
+                  onClick={() => {
+                    setConfirmDemo(false);
+                    setShowClearModal(true);
+                  }}
+                  className="inline-flex items-center gap-2 px-3.5 py-2.5 min-h-[40px] rounded-lg border border-[#E11D48]/30 text-xs font-semibold text-[#E11D48] dark:text-[#FB7185] hover:bg-[#FEF2F2] dark:hover:bg-[#7F1D1D]/20 whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear All Data</span>
+                </button>
               </div>
             </div>
           </div>
@@ -538,6 +517,20 @@ export function SettingsView({
           </p>
         </div>
       </section>
+
+      <ClearDataWarningModal
+        open={showClearModal}
+        loanCount={loans.length}
+        expenseCount={expenses.length}
+        estimatedStorageKb={estimatedStorageKb}
+        onBackup={handleDownloadBackup}
+        onConfirmClear={() => {
+          onClearAll();
+          setShowClearModal(false);
+          setStatusMessage('Cleared all local loans and charges from this device.');
+        }}
+        onClose={() => setShowClearModal(false)}
+      />
     </div>
   );
 }
