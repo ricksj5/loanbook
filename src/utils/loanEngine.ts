@@ -339,30 +339,50 @@ export function summarizeLoan(
   }
 
   const lastRow = emiRows[emiRows.length - 1] || schedule[schedule.length - 1];
+  const firstEmiRow = emiRows[0] || null;
+  const isBeforeStart =
+    firstEmiRow !== null && compareMonthKeys(referenceMonthKey, firstEmiRow.monthKey) < 0;
   const isAlreadyPaidOff =
     currentRow !== null &&
     lastRow !== undefined &&
     compareMonthKeys(referenceMonthKey, lastRow.monthKey) > 0;
 
+  const sanctionedAmount = Math.max(
+    loan.principal,
+    loan.originalSanctionedAmount && loan.originalSanctionedAmount > 0
+      ? loan.originalSanctionedAmount
+      : loan.principal
+  );
+
   const remainingBalance = isAlreadyPaidOff
     ? 0
-    : currentRow
-      ? Math.round(currentRow.closingBalance)
-      : loan.principal;
+    : isBeforeStart
+      ? Math.round(loan.principal)
+      : currentRow
+        ? Math.round(currentRow.closingBalance)
+        : loan.principal;
 
-  const principalPaidToDate = Math.max(0, loan.principal - remainingBalance);
-  const interestPaidToDate = currentRow ? Math.round(currentRow.cumulativeInterest) : 0;
+  const principalPaidToDate = Math.max(0, sanctionedAmount - remainingBalance);
+  const interestPaidToDate =
+    isBeforeStart ? 0 : currentRow ? Math.round(currentRow.cumulativeInterest) : 0;
   const totalPrepayments = Math.round(
     schedule.reduce((acc, r) => acc + r.prepayment, 0)
   );
 
   const currentEmi = isAlreadyPaidOff
     ? 0
-    : currentRow
-      ? Math.round(currentRow.emi)
-      : baselineEmi;
+    : isBeforeStart && firstEmiRow
+      ? Math.round(firstEmiRow.emi)
+      : currentRow
+        ? Math.round(currentRow.emi)
+        : baselineEmi;
 
-  const currentRoi = currentRow ? currentRow.displayRoi : loan.initialRoi;
+  const currentRoi =
+    isBeforeStart && firstEmiRow
+      ? firstEmiRow.displayRoi
+      : currentRow
+        ? currentRow.displayRoi
+        : loan.initialRoi;
   const monthsElapsed = emiRows.filter(
     (r) => compareMonthKeys(r.monthKey, referenceMonthKey) <= 0
   ).length;
@@ -383,8 +403,8 @@ export function summarizeLoan(
   const netCharges = grossCharges + creditsReversals;
   const trueCostOfBorrowing = loan.principal + updatedTotalInterest + netCharges;
   const progressPercent =
-    loan.principal > 0
-      ? Math.min(100, Math.max(0, (principalPaidToDate / loan.principal) * 100))
+    sanctionedAmount > 0
+      ? Math.min(100, Math.max(0, (principalPaidToDate / sanctionedAmount) * 100))
       : 0;
 
   return {
@@ -447,7 +467,17 @@ export function summarizePortfolio(
 ): PortfolioSummary {
   const loanSummaries = loans.map((l) => summarizeLoan(l, expenses, referenceMonthKey));
 
-  const totalSanctioned = loanSummaries.reduce((acc, s) => acc + s.loan.principal, 0);
+  const totalSanctioned = loanSummaries.reduce(
+    (acc, s) =>
+      acc +
+      Math.max(
+        s.loan.principal,
+        s.loan.originalSanctionedAmount && s.loan.originalSanctionedAmount > 0
+          ? s.loan.originalSanctionedAmount
+          : s.loan.principal
+      ),
+    0
+  );
   const totalRemainingBalance = loanSummaries.reduce((acc, s) => acc + s.remainingBalance, 0);
   const totalPrincipalPaidToDate = loanSummaries.reduce((acc, s) => acc + s.principalPaidToDate, 0);
   const totalMonthlyEmi = loanSummaries.reduce((acc, s) => acc + s.currentEmi, 0);

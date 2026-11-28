@@ -22,6 +22,7 @@ import { AdvisorView } from './components/AdvisorView';
 import { SettingsView } from './components/SettingsView';
 import {
   AddChargeModal,
+  AddLoanMode,
   BulkRoiModal,
   LoanFormModal,
   RowOverrideModal,
@@ -74,6 +75,7 @@ export default function App() {
   // Modals state
   const [showBulkRoi, setShowBulkRoi] = useState(false);
   const [showAddLoan, setShowAddLoan] = useState(false);
+  const [addLoanMode, setAddLoanMode] = useState<AddLoanMode>('quick');
   const [editingLoan, setEditingLoan] = useState<LoanAccount | null>(null);
   const [showAddCharge, setShowAddCharge] = useState(false);
   const [editingExpense, setEditingExpense] = useState<LoanExpense | null>(null);
@@ -253,7 +255,14 @@ export default function App() {
               onChangeReferenceMonth={store.setReferenceMonth}
               onSelectLoanSchedule={handleOpenLoanSchedule}
               onOpenBulkRoi={() => setShowBulkRoi(true)}
-              onOpenAddLoan={() => setShowAddLoan(true)}
+              onOpenAddLoan={() => {
+                setAddLoanMode('quick');
+                setShowAddLoan(true);
+              }}
+              onOpenScanLoan={() => {
+                setAddLoanMode('scan');
+                setShowAddLoan(true);
+              }}
               onEditLoan={(id) => {
                 const found = store.loans.find((l) => l.id === id);
                 if (found) setEditingLoan(found);
@@ -376,6 +385,9 @@ export default function App() {
       {(showAddLoan || editingLoan) && (
         <LoanFormModal
           initialLoan={editingLoan}
+          initialMode={addLoanMode}
+          referenceMonth={store.referenceMonth}
+          auth={auth}
           onSave={(loan) => {
             if (editingLoan) {
               store.updateLoan(loan);

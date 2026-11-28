@@ -242,6 +242,14 @@ export function parseExcelArrayBuffer(buffer: ArrayBuffer): ParsedWorkbookResult
   const warnings: string[] = [];
 
   for (const sheetName of wb.SheetNames) {
+    const normalizedSheet = sheetName.trim().toLowerCase();
+    if (
+      normalizedSheet === 'how to fill' ||
+      normalizedSheet === 'instructions' ||
+      normalizedSheet === 'readme'
+    ) {
+      continue;
+    }
     const sheet = wb.Sheets[sheetName];
     const rows = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true });
     const parsed = parseSingleSheetMatrix(rows, sheetName);
@@ -251,6 +259,88 @@ export function parseExcelArrayBuffer(buffer: ArrayBuffer): ParsedWorkbookResult
   }
 
   return { loans, expenses, warnings };
+}
+
+/**
+ * Builds a ready-to-fill .xlsx template workbook that imports cleanly into LoanBook.
+ * Includes one pre-filled example loan tab (with a sample ROI change and prepayment)
+ * and a "How To Fill" guide tab that is skipped automatically on import.
+ */
+export function buildExcelTemplateArrayBuffer(): ArrayBuffer {
+  const wb = XLSX.utils.book_new();
+
+  const sampleLoanRows: unknown[][] = [
+    ['Account No', 'HL-1001', '', 'Tip:', 'Duplicate this tab to add more loans'],
+    ['Loan Amount', 1800000],
+    ['Initial ROI', 8.5],
+    ['Tenure (Years)', 20],
+    ['Pre-EMI', 0],
+    [],
+    [
+      'Month',
+      'Opening Balance',
+      'EMI',
+      'ROI',
+      'Principal',
+      'Interest',
+      'Prepayment',
+      'Closing Balance',
+    ],
+    ['2025-01', 1800000, 15621, 8.5, 2871, 12750, 0, 1797129],
+    ['2025-02', 1797129, 15621, 8.5, 2891, 12730, 0, 1794238],
+    ['2025-03', 1794238, 15621, 8.5, 2912, 12709, 50000, 1741326],
+    ['2025-04', 1741326, 15621, 8.25, 3649, 11972, 0, 1737677],
+    ['2025-05', 1737677, 15621, 8.25, 3674, 11947, 0, 1734003],
+    ['2025-06', 1734003, 15621, 8.25, 3700, 11921, 0, 1730303],
+  ];
+
+  const loanSheet = XLSX.utils.aoa_to_sheet(sampleLoanRows);
+  loanSheet['!cols'] = [
+    { wch: 15 },
+    { wch: 18 },
+    { wch: 12 },
+    { wch: 10 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 14 },
+    { wch: 18 },
+  ];
+  XLSX.utils.book_append_sheet(wb, loanSheet, 'Home Loan Sample');
+
+  const guideRows: unknown[][] = [
+    ['LoanBook Excel Import Guide'],
+    [],
+    ['Step', 'What to do'],
+    ['1', 'Each tab in this Excel file becomes one Loan Account in LoanBook.'],
+    ['2', 'Rename the "Home Loan Sample" tab to your own loan name (e.g., "HDFC Home Loan").'],
+    ['3', 'Fill rows 1-5 with your Account No, Loan Amount, Initial ROI (%), Tenure (Years), and Pre-EMI.'],
+    ['4', 'In the schedule table below row 7, list Month (YYYY-MM or Jan-25), Opening Balance, EMI, ROI, Principal, Interest, and Prepayment.'],
+    ['5', 'LoanBook automatically detects every ROI revision, EMI change, and lump-sum Prepayment from your rows and calculates the rest of the loan forward.'],
+    ['6', 'Save the file and upload it under LoanBook -> Settings -> Import Excel (.xlsx) or CSV.'],
+    [],
+    ['Note: This "How To Fill" tab is skipped automatically during import.'],
+  ];
+
+  const guideSheet = XLSX.utils.aoa_to_sheet(guideRows);
+  guideSheet['!cols'] = [{ wch: 10 }, { wch: 96 }];
+  XLSX.utils.book_append_sheet(wb, guideSheet, 'How To Fill');
+
+  const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer | Uint8Array;
+  if (out instanceof ArrayBuffer) return out;
+  return out.buffer.slice(out.byteOffset, out.byteOffset + out.byteLength) as ArrayBuffer;
+}
+
+export function downloadExcelTemplate(): void {
+  const buffer = buildExcelTemplateArrayBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'loanbook-import-template.xlsx';
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 export function exportScheduleToCsv(loan: LoanAccount, rows: ScheduleRow[]): string {

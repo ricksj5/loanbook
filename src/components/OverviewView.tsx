@@ -4,6 +4,8 @@ import {
   CalendarClock,
   ChevronLeft,
   ChevronRight,
+  Download,
+  FileUp,
   Layers,
   Plus,
   Settings,
@@ -14,8 +16,10 @@ import {
   Square,
   Loader2,
   TrendingDown,
+  Zap,
 } from 'lucide-react';
 import { LoanAccount, LoanExpense, LoanSummary, PortfolioSummary } from '../types/loan';
+import { downloadExcelTemplate } from '../utils/sheetParser';
 import { getCurrentCalendarMonthKey } from '../data/seedLoans';
 import {
   addMonths,
@@ -35,6 +39,7 @@ interface OverviewViewProps {
   onSelectLoanSchedule: (loanId: string) => void;
   onOpenBulkRoi: () => void;
   onOpenAddLoan: () => void;
+  onOpenScanLoan: () => void;
   onEditLoan: (loanId: string) => void;
   onImportPortfolio: (
     loans: LoanAccount[],
@@ -61,6 +66,7 @@ export function OverviewView({
   onSelectLoanSchedule,
   onOpenBulkRoi,
   onOpenAddLoan,
+  onOpenScanLoan,
   onEditLoan,
   onImportPortfolio,
   onLoadDemo,
@@ -287,22 +293,22 @@ export function OverviewView({
       {portfolio.loanSummaries.length === 0 ? (
         <section
           data-testid="empty-portfolio-card"
-          className="bg-white dark:bg-[#131122] border border-[#E7E5F2] dark:border-[#25213B] rounded-xl p-6 sm:p-10 text-center space-y-5"
+          className="bg-white dark:bg-[#131122] border border-[#E7E5F2] dark:border-[#25213B] rounded-2xl p-5 sm:p-8 space-y-6"
         >
-          <div className="w-12 h-12 rounded-xl bg-[#F5F3FF] dark:bg-[#6D28D9]/20 text-[#6D28D9] dark:text-[#A78BFA] mx-auto flex items-center justify-center">
-            <Layers className="w-6 h-6" />
-          </div>
-          <div className="max-w-md mx-auto space-y-1.5">
-            <h2 className="text-lg font-bold text-[#0F172A] dark:text-[#F8F7FC]">
-              No loan accounts loaded yet
+          <div className="max-w-xl mx-auto text-center space-y-2">
+            <div className="w-12 h-12 rounded-xl bg-[#F5F3FF] dark:bg-[#6D28D9]/20 text-[#6D28D9] dark:text-[#A78BFA] mx-auto flex items-center justify-center">
+              <Layers className="w-6 h-6" />
+            </div>
+            <h2 className="text-lg sm:text-xl font-bold text-[#0F172A] dark:text-[#F8F7FC]">
+              Add your loans in under a minute
             </h2>
             <p className="text-xs sm:text-sm text-[#64748B] dark:text-[#94A3B8] leading-relaxed">
-              Your local ledger is empty and 100% private on this device. Add your first loan, restore a saved JSON backup, import an Excel/CSV sheet, or explore with anonymous demo loans.
+              Your loan ledger stays 100% private on this device. Choose the easiest way to start:
             </p>
           </div>
 
           {restoreMessage && (
-            <div className="max-w-md mx-auto px-3.5 py-2.5 rounded-lg bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#E11D48]/30 text-xs text-[#991B1B] dark:text-[#FCA5A5]">
+            <div className="max-w-lg mx-auto px-3.5 py-2.5 rounded-lg bg-[#FEF2F2] dark:bg-[#450A0A]/40 border border-[#E11D48]/30 text-xs text-[#991B1B] dark:text-[#FCA5A5] text-center">
               {restoreMessage}
             </div>
           )}
@@ -315,44 +321,102 @@ export function OverviewView({
             className="hidden"
           />
 
-          <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+          {/* 3 Primary Onboarding Paths */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 text-left">
             <button
               type="button"
+              data-testid="empty-quick-add-btn"
               onClick={onOpenAddLoan}
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg bg-[#6D28D9] text-white text-xs font-semibold hover:bg-[#5B21B6] transition-colors whitespace-nowrap cursor-pointer"
+              className="group p-4 rounded-xl border border-[#6D28D9]/40 bg-[#F5F3FF]/60 dark:bg-[#6D28D9]/15 hover:border-[#6D28D9] transition-colors text-left flex flex-col justify-between gap-3 cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
-              <span>Add First Loan</span>
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#6D28D9] dark:text-[#C4B5FD]">
+                  <Zap className="w-4 h-4 shrink-0" />
+                  <span>Quick Add (30 sec)</span>
+                </div>
+                <p className="text-xs text-[#475569] dark:text-[#CBD5E1] leading-relaxed">
+                  Enter just today’s remaining balance, ROI %, and monthly EMI — no past history needed.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D28D9] dark:text-[#C4B5FD]">
+                <span>Start Quick Add</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </span>
             </button>
 
+            <button
+              type="button"
+              data-testid="empty-scan-pdf-btn"
+              onClick={onOpenScanLoan}
+              className="group p-4 rounded-xl border border-[#E7E5F2] dark:border-[#25213B] bg-[#F8F7FC] dark:bg-[#0B0A14] hover:border-[#6D28D9] transition-colors text-left flex flex-col justify-between gap-3 cursor-pointer"
+            >
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A] dark:text-[#F8F7FC]">
+                  <FileUp className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0" />
+                  <span>Scan Bank PDF / Screenshot</span>
+                </div>
+                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] leading-relaxed">
+                  Upload a bank app summary screenshot or interest certificate PDF to auto-fill loan fields.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D28D9] dark:text-[#A78BFA]">
+                <span>Upload &amp; Auto-Fill</span>
+                <ArrowUpRight className="w-3.5 h-3.5" />
+              </span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="empty-download-template-btn"
+              onClick={() => downloadExcelTemplate()}
+              className="group p-4 rounded-xl border border-[#E7E5F2] dark:border-[#25213B] bg-[#F8F7FC] dark:bg-[#0B0A14] hover:border-[#6D28D9] transition-colors text-left flex flex-col justify-between gap-3 cursor-pointer"
+            >
+              <div className="space-y-1.5">
+                <div className="inline-flex items-center gap-1.5 text-xs font-bold text-[#0F172A] dark:text-[#F8F7FC]">
+                  <Download className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0" />
+                  <span>Excel Template (.xlsx)</span>
+                </div>
+                <p className="text-xs text-[#64748B] dark:text-[#94A3B8] leading-relaxed">
+                  Download our ready-made spreadsheet template with sample rows, fill your loans, and import.
+                </p>
+              </div>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#6D28D9] dark:text-[#A78BFA]">
+                <span>Download Template</span>
+                <Download className="w-3.5 h-3.5" />
+              </span>
+            </button>
+          </div>
+
+          {/* Secondary Utility Actions */}
+          <div className="pt-4 border-t border-[#E7E5F2] dark:border-[#25213B] flex flex-wrap items-center justify-center gap-2.5">
             <button
               type="button"
               data-testid="empty-restore-json-btn"
               onClick={() => restoreInputRef.current?.click()}
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-white dark:bg-[#131122] text-[#0F172A] dark:text-[#F8F7FC] text-xs font-semibold hover:border-[#6D28D9] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-white dark:bg-[#131122] text-[#0F172A] dark:text-[#F8F7FC] text-xs font-semibold hover:border-[#6D28D9] transition-colors whitespace-nowrap cursor-pointer"
             >
-              <Upload className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" />
+              <Upload className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]" />
               <span>Restore JSON Backup</span>
-            </button>
-
-            <button
-              type="button"
-              data-testid="empty-try-demo-btn"
-              onClick={onLoadDemo}
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-white dark:bg-[#131122] text-[#0F172A] dark:text-[#F8F7FC] text-xs font-semibold hover:border-[#6D28D9] transition-colors whitespace-nowrap cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" />
-              <span>Try Sample Demo</span>
             </button>
 
             <button
               type="button"
               data-testid="empty-open-settings-btn"
               onClick={onOpenSettings}
-              className="inline-flex items-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-white dark:bg-[#131122] text-[#475569] dark:text-[#CBD5E1] text-xs font-semibold hover:border-[#6D28D9] transition-colors whitespace-nowrap cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-white dark:bg-[#131122] text-[#0F172A] dark:text-[#F8F7FC] text-xs font-semibold hover:border-[#6D28D9] transition-colors whitespace-nowrap cursor-pointer"
             >
-              <Settings className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA]" />
-              <span>Import &amp; Settings</span>
+              <Settings className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]" />
+              <span>Import Excel / CSV</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="empty-try-demo-btn"
+              onClick={onLoadDemo}
+              className="inline-flex items-center gap-2 px-3.5 py-2 min-h-[40px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-white dark:bg-[#131122] text-[#475569] dark:text-[#CBD5E1] text-xs font-semibold hover:border-[#6D28D9] transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]" />
+              <span>Try Sample Demo</span>
             </button>
           </div>
         </section>
@@ -713,6 +777,12 @@ function LoanAccountCard({
 }) {
   const { loan } = summary;
   const savedPositive = summary.interestSaved >= 0;
+  const sanctionedAmount = Math.max(
+    loan.principal,
+    loan.originalSanctionedAmount && loan.originalSanctionedAmount > 0
+      ? loan.originalSanctionedAmount
+      : loan.principal
+  );
 
   return (
     <article
@@ -749,7 +819,7 @@ function LoanAccountCard({
           <PrincipalProgressRing
             percent={summary.progressPercent}
             paidAmount={summary.principalPaidToDate}
-            totalAmount={loan.principal}
+            totalAmount={sanctionedAmount}
             accountNumber={loan.accountNumber}
             loanName={loan.name}
           />
@@ -767,7 +837,7 @@ function LoanAccountCard({
               </span>{' '}
               paid of{' '}
               <span className="font-mono font-medium text-[#334155] dark:text-[#CBD5E1]">
-                {formatINRCompact(loan.principal)}
+                {formatINRCompact(sanctionedAmount)}
               </span>
             </p>
           </div>

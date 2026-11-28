@@ -29,6 +29,8 @@ export interface LoanAccount {
   /** Day of month EMI is auto-debited: 5, 10, 20, etc. */
   debitDay: number;
   principal: number;
+  /** Optional original sanctioned loan amount when tracking a running loan from today's remaining balance */
+  originalSanctionedAmount?: number;
   initialRoi: number;
   originalTenureMonths: number;
   /** Pre-EMI month in YYYY-MM (Month 0) */

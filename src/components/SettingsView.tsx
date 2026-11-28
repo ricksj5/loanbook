@@ -15,7 +15,11 @@ import {
 import { LoanAccount, LoanExpense } from '../types/loan';
 import { getCurrentCalendarMonthKey } from '../data/seedLoans';
 import { formatMonthLabel } from '../utils/loanEngine';
-import { parseCsvText, parseExcelArrayBuffer } from '../utils/sheetParser';
+import {
+  downloadExcelTemplate,
+  parseCsvText,
+  parseExcelArrayBuffer,
+} from '../utils/sheetParser';
 import { usePWAInstall } from '../hooks/usePWAInstall';
 
 interface SettingsViewProps {
@@ -215,8 +219,8 @@ export function SettingsView({
           </span>
         </div>
 
-        {/* Backup & Restore Actions */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        {/* Backup, Restore & Excel Template Actions */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <button
             type="button"
             data-testid="settings-backup-json-btn"
@@ -244,6 +248,21 @@ export function SettingsView({
             <span>Restore JSON Backup</span>
           </button>
 
+          <button
+            type="button"
+            data-testid="settings-download-template-btn"
+            onClick={() => {
+              downloadExcelTemplate();
+              setStatusMessage(
+                'Downloaded loanbook-import-template.xlsx — fill your loans and import it here.'
+              );
+            }}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] text-xs font-semibold text-[#0F172A] dark:text-[#F8F7FC] hover:border-[#6D28D9] transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Download className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0" />
+            <span>Excel Template (.xlsx)</span>
+          </button>
+
           <input
             ref={excelInputRef}
             type="file"
@@ -258,7 +277,7 @@ export function SettingsView({
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-[42px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] text-xs font-semibold text-[#0F172A] dark:text-[#F8F7FC] hover:border-[#6D28D9] transition-colors whitespace-nowrap cursor-pointer"
           >
             <FileSpreadsheet className="w-4 h-4 text-[#6D28D9] dark:text-[#A78BFA] shrink-0" />
-            <span>Import Excel (.xlsx) or CSV</span>
+            <span>Import Excel (.xlsx) / CSV</span>
           </button>
         </div>
 
