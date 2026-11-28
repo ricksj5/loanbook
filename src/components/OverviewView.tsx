@@ -650,8 +650,8 @@ function PrincipalProgressRing({
   loanName: string;
 }) {
   const clamped = Math.min(100, Math.max(0, percent));
-  const size = 76;
-  const strokeWidth = 6;
+  const size = 68;
+  const strokeWidth = 5.5;
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference * (1 - clamped / 100);
@@ -691,10 +691,10 @@ function PrincipalProgressRing({
         />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-        <span className="font-mono text-[13px] font-bold leading-none text-[#0F172A] dark:text-[#F8F7FC] tabular-nums">
+        <span className="font-mono text-xs font-bold leading-none text-[#0F172A] dark:text-[#F8F7FC] tabular-nums">
           {clamped.toFixed(1)}%
         </span>
-        <span className="text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8] mt-1 leading-none">
+        <span className="text-[10px] font-medium text-[#64748B] dark:text-[#94A3B8] mt-0.5 leading-none">
           paid
         </span>
       </div>
@@ -717,29 +717,35 @@ function LoanAccountCard({
   return (
     <article
       data-testid={`loan-card-${loan.accountNumber}`}
-      className="bg-white dark:bg-[#131122] border border-[#E7E5F2] dark:border-[#25213B] rounded-xl p-5 hover:border-[#6D28D9]/60 dark:hover:border-[#7C3AED]/60 transition-colors flex flex-col justify-between"
+      className="bg-white dark:bg-[#131122] border border-[#E7E5F2] dark:border-[#25213B] rounded-2xl p-4 sm:p-5 hover:border-[#6D28D9]/60 dark:hover:border-[#7C3AED]/60 transition-colors flex flex-col justify-between"
     >
       <div>
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h3 className="text-base font-bold text-[#0F172A] dark:text-[#F8F7FC] truncate">
+        {/* Card Header: Loan Title, Metadata, Accessible Edit Action */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <h3 className="text-base font-bold tracking-tight text-[#0F172A] dark:text-[#F8F7FC] leading-snug">
               {loan.name}
             </h3>
-            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5 truncate">
-              {loan.lender} · Acc {loan.accountNumber} · {getOrdinalDay(loan.debitDay)}
+            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] mt-0.5 leading-relaxed">
+              <span>{loan.lender}</span>
+              <span aria-hidden="true"> · </span>
+              <span className="font-mono text-[11px] tabular-nums">Acc {loan.accountNumber}</span>
+              <span aria-hidden="true"> · </span>
+              <span>{getOrdinalDay(loan.debitDay)} debit</span>
             </p>
           </div>
           <button
             type="button"
             onClick={onEdit}
-            className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8] hover:text-[#6D28D9] dark:hover:text-[#A78BFA] whitespace-nowrap shrink-0 cursor-pointer"
+            aria-label={`Edit ${loan.name}`}
+            className="inline-flex items-center justify-center min-h-[36px] px-2.5 -mr-2 -mt-1 rounded-lg text-xs font-semibold text-[#64748B] dark:text-[#94A3B8] hover:text-[#6D28D9] dark:hover:text-[#A78BFA] hover:bg-[#F5F3FF] dark:hover:bg-[#6D28D9]/15 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Edit
           </button>
         </div>
 
-        {/* Progress Ring + Principal Paid vs Total Loan Amount */}
-        <div className="mt-4 flex items-center gap-4">
+        {/* Hero Balance & Principal Payoff Progress */}
+        <div className="mt-4 flex items-center gap-3.5 sm:gap-4">
           <PrincipalProgressRing
             percent={summary.progressPercent}
             paidAmount={summary.principalPaidToDate}
@@ -748,14 +754,14 @@ function LoanAccountCard({
             loanName={loan.name}
           />
 
-          <div className="min-w-0 flex-1 space-y-1">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-[#64748B] dark:text-[#94A3B8]">
-              Remaining Principal
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
+              Remaining principal
             </p>
-            <p className="font-mono text-xl font-bold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums leading-tight">
+            <p className="font-mono text-[22px] sm:text-2xl font-bold tracking-tight text-[#0F172A] dark:text-[#F8F7FC] tabular-nums leading-tight mt-0.5">
               {formatINR(summary.remainingBalance)}
             </p>
-            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] tabular-nums truncate">
+            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] tabular-nums mt-1 leading-snug">
               <span className="font-mono font-semibold text-[#6D28D9] dark:text-[#A78BFA]">
                 {formatINRCompact(summary.principalPaidToDate)}
               </span>{' '}
@@ -764,42 +770,80 @@ function LoanAccountCard({
                 {formatINRCompact(loan.principal)}
               </span>
             </p>
-            <p className="text-xs text-[#64748B] dark:text-[#94A3B8] font-mono tabular-nums truncate pt-0.5">
-              {formatINR(summary.currentEmi)}/mo · {summary.currentRoi.toFixed(2)}% · {summary.payoffLabel}
-            </p>
           </div>
         </div>
 
-        {/* Hairline metric summary */}
-        <div className="mt-4 pt-3 border-t border-[#E7E5F2] dark:border-[#25213B] grid grid-cols-2 gap-3 text-xs">
-          <div>
-            <p className="text-[#64748B] dark:text-[#94A3B8]">Interest Saved</p>
-            <p
-              className={`font-mono font-semibold tabular-nums mt-0.5 ${
+        {/* Dedicated 3x2 Ledger Metrics Grid — Zero Truncation on Mobile */}
+        <dl className="mt-4 pt-3.5 border-t border-[#E7E5F2] dark:border-[#25213B] grid grid-cols-3 gap-x-2.5 sm:gap-x-3 gap-y-3.5">
+          <div className="min-w-0">
+            <dt className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] leading-tight">
+              Monthly EMI
+            </dt>
+            <dd className="font-mono text-[13px] font-semibold tracking-tight text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-1 whitespace-nowrap">
+              {formatINR(summary.currentEmi)}
+            </dd>
+          </div>
+
+          <div className="min-w-0">
+            <dt className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] leading-tight">
+              Interest Rate
+            </dt>
+            <dd className="font-mono text-[13px] font-semibold tracking-tight text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-1 whitespace-nowrap">
+              {summary.currentRoi.toFixed(2)}%
+            </dd>
+          </div>
+
+          <div className="min-w-0">
+            <dt className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] leading-tight">
+              Payoff Date
+            </dt>
+            <dd className="font-mono text-[13px] font-semibold tracking-tight text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-1 whitespace-nowrap">
+              {summary.payoffLabel}
+            </dd>
+          </div>
+
+          <div className="min-w-0">
+            <dt className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] leading-tight">
+              {savedPositive ? 'Interest Saved' : 'Extra Interest'}
+            </dt>
+            <dd
+              className={`font-mono text-[13px] font-semibold tracking-tight tabular-nums mt-1 whitespace-nowrap ${
                 savedPositive
                   ? 'text-[#059669] dark:text-[#34D399]'
                   : 'text-[#E11D48] dark:text-[#FB7185]'
               }`}
             >
               {formatINR(summary.interestSaved, true)}
-            </p>
+            </dd>
           </div>
-          <div className="text-right">
-            <p className="text-[#64748B] dark:text-[#94A3B8]">Remaining · Charges</p>
-            <p className="font-mono font-semibold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-0.5">
-              {formatDuration(summary.remainingMonths)} · {formatINR(summary.netCharges)}
-            </p>
+
+          <div className="min-w-0">
+            <dt className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] leading-tight">
+              Tenure Left
+            </dt>
+            <dd className="font-mono text-[13px] font-semibold tracking-tight text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-1 whitespace-nowrap">
+              {formatDuration(summary.remainingMonths)}
+            </dd>
           </div>
-        </div>
+
+          <div className="min-w-0">
+            <dt className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] leading-tight">
+              Charges
+            </dt>
+            <dd className="font-mono text-[13px] font-semibold tracking-tight text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-1 whitespace-nowrap">
+              {formatINR(summary.netCharges)}
+            </dd>
+          </div>
+        </dl>
       </div>
 
       <button
         type="button"
         onClick={onOpenSchedule}
-        className="mt-4 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2.5 min-h-[40px] rounded-lg border border-[#E7E5F2] dark:border-[#25213B] text-xs font-semibold text-[#6D28D9] dark:text-[#A78BFA] hover:bg-[#F5F3FF] dark:hover:bg-[#6D28D9]/15 transition-colors cursor-pointer"
+        className="mt-4 w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-[#F5F3FF]/70 dark:bg-[#6D28D9]/15 border border-[#E7E5F2] dark:border-[#2E2751] text-xs font-semibold text-[#6D28D9] dark:text-[#C4B5FD] hover:bg-[#EDE9FE] dark:hover:bg-[#6D28D9]/25 hover:border-[#6D28D9]/40 transition-colors cursor-pointer"
       >
         <span>Open Schedule &amp; Simulator</span>
-        <ArrowUpRight className="w-3.5 h-3.5" />
+        <ArrowUpRight className="w-3.5 h-3.5 shrink-0" />
       </button>
     </article>
   );
