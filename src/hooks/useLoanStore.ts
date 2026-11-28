@@ -225,6 +225,11 @@ export function useLoanStore() {
   const clearAllData = useCallback(() => {
     setLoans([]);
     setExpenses([]);
+    try {
+      localStorage.removeItem('kistbook.advisorChat.v1');
+    } catch {
+      // Ignore storage errors
+    }
   }, []);
 
   const loadDemoPortfolio = useCallback(() => {

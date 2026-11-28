@@ -9,6 +9,7 @@ import {
   Send,
   Sparkles,
   Square,
+  Trash2,
   Volume2,
   Zap,
 } from 'lucide-react';
@@ -46,23 +47,70 @@ const SUGGESTED_PROMPTS = [
   'If RBI cuts repo rate by 0.50%, how much interest do I save across all loans?',
 ];
 
+const ADVISOR_CHAT_STORAGE_KEY = 'kistbook.advisorChat.v1';
+const MAX_STORED_MESSAGES = 40;
+
+function createWelcomeMessage(): ChatMessage {
+  return {
+    id: 'welcome',
+    role: 'model',
+    text: 'I have your active loan accounts, floating ROIs, debit dates, and logged charges loaded. Ask anything about prepayment priority, EMI step-ups, or RBI repo rate changes.',
+    model: 'gemini-4-hydrogen',
+    timestamp: Date.now(),
+  };
+}
+
+function loadSavedAdvisorState(): {
+  mode: 'standard' | 'fast';
+  messages: ChatMessage[];
+  draft: string;
+} {
+  const fallback = {
+    mode: 'standard' as const,
+    messages: [createWelcomeMessage()],
+    draft: '',
+  };
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(ADVISOR_CHAT_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as {
+      mode?: unknown;
+      messages?: unknown;
+      draft?: unknown;
+    };
+    const mode = parsed.mode === 'fast' ? 'fast' : 'standard';
+    const draft = typeof parsed.draft === 'string' ? parsed.draft : '';
+    const validMessages = Array.isArray(parsed.messages)
+      ? parsed.messages.filter(
+          (m): m is ChatMessage =>
+            Boolean(m) &&
+            typeof m === 'object' &&
+            typeof (m as ChatMessage).id === 'string' &&
+            ((m as ChatMessage).role === 'user' || (m as ChatMessage).role === 'model') &&
+            typeof (m as ChatMessage).text === 'string'
+        )
+      : [];
+    return {
+      mode,
+      messages: validMessages.length > 0 ? validMessages : [createWelcomeMessage()],
+      draft,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
-  const [mode, setMode] = useState<'standard' | 'fast'>('standard');
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'model',
-      text: 'I have your active loan accounts, floating ROIs, debit dates, and logged charges loaded. Ask anything about prepayment priority, EMI step-ups, or RBI repo rate changes.',
-      model: 'gemini-4-hydrogen',
-      timestamp: Date.now(),
-    },
-  ]);
-  const [input, setInput] = useState('');
+  const initialState = useMemo(() => loadSavedAdvisorState(), []);
+  const [mode, setMode] = useState<'standard' | 'fast'>(initialState.mode);
+  const [messages, setMessages] = useState<ChatMessage[]>(initialState.messages);
+  const [input, setInput] = useState(initialState.draft);
   const [isSending, setIsSending] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
   const [needsSessionRefresh, setNeedsSessionRefresh] = useState(false);
   const [lastFailedPrompt, setLastFailedPrompt] = useState<string | null>(null);
-  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const threadContainerRef = useRef<HTMLDivElement | null>(null);
 
   // 1K / 2K / 4K Offline Milestone Card Studio state
   const [resolution, setResolution] = useState<MilestoneResolution>('2K');
@@ -76,9 +124,43 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
     [portfolio]
   );
 
+  // Persist conversation, mode, and draft across tab switches & reloads
   useEffect(() => {
-    threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    try {
+      const trimmedMessages =
+        messages.length > MAX_STORED_MESSAGES
+          ? [messages[0], ...messages.slice(-(MAX_STORED_MESSAGES - 1))]
+          : messages;
+      window.localStorage.setItem(
+        ADVISOR_CHAT_STORAGE_KEY,
+        JSON.stringify({ mode, messages: trimmedMessages, draft: input })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [mode, messages, input]);
+
+  useEffect(() => {
+    const container = threadContainerRef.current;
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
   }, [messages, isSending]);
+
+  const handleClearChat = () => {
+    speech.stop();
+    const fresh = [createWelcomeMessage()];
+    setMessages(fresh);
+    setInput('');
+    setChatError(null);
+    setNeedsSessionRefresh(false);
+    setLastFailedPrompt(null);
+    try {
+      window.localStorage.removeItem(ADVISOR_CHAT_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   useEffect(() => {
     if (!previewCanvasRef.current) return;
@@ -189,16 +271,27 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
         throw new Error(data.error || `Advisor request failed (HTTP ${res.status}).`);
       }
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `model-${Date.now()}`,
-          role: 'model',
-          text: data.reply!,
-          model: data.model,
-          timestamp: Date.now(),
-        },
-      ]);
+      const replyMessage: ChatMessage = {
+        id: `model-${Date.now()}`,
+        role: 'model',
+        text: data.reply!,
+        model: data.model,
+        timestamp: Date.now(),
+      };
+      const updatedThread = [...nextHistory, replyMessage];
+      try {
+        const trimmedMessages =
+          updatedThread.length > MAX_STORED_MESSAGES
+            ? [updatedThread[0], ...updatedThread.slice(-(MAX_STORED_MESSAGES - 1))]
+            : updatedThread;
+        window.localStorage.setItem(
+          ADVISOR_CHAT_STORAGE_KEY,
+          JSON.stringify({ mode, messages: trimmedMessages, draft: '' })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+      setMessages(updatedThread);
     } catch (err) {
       setLastFailedPrompt(trimmed);
       setChatError(
@@ -250,36 +343,55 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
               </h2>
             </div>
 
-            {/* Free-tier model switcher: gemini-4-hydrogen vs gemini-3.1-flash-lite */}
-            <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#0B0A14] border border-[#E7E5F2] dark:border-[#25213B]">
-              <button
-                type="button"
-                onClick={() => setMode('standard')}
-                className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  mode === 'standard'
-                    ? 'bg-white dark:bg-[#25213B] text-[#6D28D9] dark:text-[#A78BFA]'
-                    : 'text-[#64748B]'
-                }`}
-              >
-                Standard Advisor
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('fast')}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  mode === 'fast'
-                    ? 'bg-white dark:bg-[#25213B] text-[#6D28D9] dark:text-[#A78BFA]'
-                    : 'text-[#64748B]'
-                }`}
-              >
-                <Zap className="w-3 h-3" />
-                <span>Fast Q&amp;A</span>
-              </button>
+            <div className="flex items-center gap-2 flex-wrap">
+              {/* Free-tier model switcher: gemini-4-hydrogen vs gemini-3.1-flash-lite */}
+              <div className="inline-flex items-center p-0.5 rounded-lg bg-[#F1F5F9] dark:bg-[#0B0A14] border border-[#E7E5F2] dark:border-[#25213B]">
+                <button
+                  type="button"
+                  onClick={() => setMode('standard')}
+                  className={`px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    mode === 'standard'
+                      ? 'bg-white dark:bg-[#25213B] text-[#6D28D9] dark:text-[#A78BFA]'
+                      : 'text-[#64748B]'
+                  }`}
+                >
+                  Standard Advisor
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMode('fast')}
+                  className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    mode === 'fast'
+                      ? 'bg-white dark:bg-[#25213B] text-[#6D28D9] dark:text-[#A78BFA]'
+                      : 'text-[#64748B]'
+                  }`}
+                >
+                  <Zap className="w-3 h-3" />
+                  <span>Fast Q&amp;A</span>
+                </button>
+              </div>
+
+              {messages.length > 1 && (
+                <button
+                  type="button"
+                  onClick={handleClearChat}
+                  disabled={isSending}
+                  aria-label="Clear chat history"
+                  title="Clear chat history"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded-lg border border-[#E7E5F2] dark:border-[#25213B] text-[#64748B] dark:text-[#94A3B8] hover:text-[#E11D48] hover:border-[#E11D48]/40 transition-colors whitespace-nowrap cursor-pointer disabled:opacity-40"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Clear</span>
+                </button>
+              )}
             </div>
           </div>
 
           {/* Scrollable Thread */}
-          <div className="p-4 space-y-4 max-h-[420px] min-h-[280px] overflow-y-auto thin-scrollbar">
+          <div
+            ref={threadContainerRef}
+            className="p-4 space-y-4 max-h-[420px] min-h-[280px] overflow-y-auto thin-scrollbar"
+          >
             {messages.map((msg) => {
               const isUser = msg.role === 'user';
               const isSpeakingThis = speech.activeId === msg.id && speech.isPlaying;
@@ -359,7 +471,6 @@ export function AdvisorView({ portfolio, speech }: AdvisorViewProps) {
                 </div>
               </div>
             )}
-            <div ref={threadEndRef} />
           </div>
 
           {/* Suggested Prompts */}
