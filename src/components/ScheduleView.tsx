@@ -168,19 +168,21 @@ export function ScheduleView({
           <p className="text-xs font-medium text-[#64748B] dark:text-[#94A3B8]">
             {subMode === 'rollover'
               ? `All ${loans.length} Loan Accounts · EMI Rollover, Avalanche & Snowball Planner`
-              : `${activeLoan.lender} · Acc ${activeLoan.accountNumber} · Debited ${getOrdinalDay(activeLoan.debitDay)} · Orig. ${formatINRCompact(activeLoan.principal)} @ ${activeLoan.initialRoi}%`}
+              : `${activeLoan.lender} · Acc ${activeLoan.accountNumber} · Debited ${getOrdinalDay(activeLoan.debitDay)} · Orig. ${formatINRCompact(activeLoan.originalSanctionedAmount ?? activeLoan.principal)} @ ${activeLoan.initialRoi}%`}
           </p>
           <h1 className="text-2xl font-bold tracking-tight text-[#0F172A] dark:text-[#F8F7FC] mt-0.5">
-            {subMode === 'rollover' ? '6-Loan Rollover & Avalanche Planner' : activeLoan.name}
+            {subMode === 'rollover'
+              ? `${loans.length}-Loan Rollover & Avalanche Planner`
+              : activeLoan.name}
           </h1>
         </div>
 
-        {/* Sub-mode Switcher: Schedule Ledger vs Single-Loan What-If vs 6-Loan Rollover */}
-        <div className="inline-flex items-center p-1 rounded-lg bg-[#E7E5F2]/70 dark:bg-[#25213B] self-start xl:self-auto overflow-x-auto no-scrollbar max-w-full">
+        {/* Sub-mode Switcher: Schedule Ledger vs Single-Loan What-If vs Rollover */}
+        <div className="grid grid-cols-3 sm:inline-flex items-center p-1 rounded-lg bg-[#E7E5F2]/70 dark:bg-[#25213B] w-full sm:w-auto sm:self-start xl:self-auto">
           <button
             type="button"
             onClick={() => setSubMode('ledger')}
-            className={`px-3 py-2 min-h-[36px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center justify-center px-2 sm:px-3 py-2 min-h-[38px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               subMode === 'ledger'
                 ? 'bg-white dark:bg-[#131122] text-[#0F172A] dark:text-[#F8F7FC] shadow-xs'
                 : 'text-[#64748B] dark:text-[#94A3B8]'
@@ -192,27 +194,28 @@ export function ScheduleView({
             type="button"
             data-testid="tab-whatif-simulator"
             onClick={() => setSubMode('simulator')}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 min-h-[38px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               subMode === 'simulator'
                 ? 'bg-white dark:bg-[#131122] text-[#0F172A] dark:text-[#F8F7FC] shadow-xs'
                 : 'text-[#64748B] dark:text-[#94A3B8]'
             }`}
           >
-            <Calculator className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]" />
+            <Calculator className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA] shrink-0" />
             <span>Tenure vs EMI</span>
           </button>
           <button
             type="button"
             data-testid="tab-rollover-planner"
             onClick={() => setSubMode('rollover')}
-            className={`inline-flex items-center gap-1.5 px-3 py-2 min-h-[36px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 min-h-[38px] text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
               subMode === 'rollover'
                 ? 'bg-white dark:bg-[#131122] text-[#0F172A] dark:text-[#F8F7FC] shadow-xs'
                 : 'text-[#64748B] dark:text-[#94A3B8]'
             }`}
           >
-            <Repeat className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA]" />
-            <span>6-Loan Rollover</span>
+            <Repeat className="w-3.5 h-3.5 text-[#6D28D9] dark:text-[#A78BFA] shrink-0" />
+            <span className="sm:hidden">Rollover</span>
+            <span className="hidden sm:inline">{loans.length}-Loan Rollover</span>
           </button>
         </div>
       </div>
@@ -246,53 +249,89 @@ export function ScheduleView({
             })}
           </div>
 
-          {/* Selected Loan Summary Bar */}
-          <div className="bg-white dark:bg-[#131122] border border-[#E7E5F2] dark:border-[#25213B] rounded-xl p-4 grid grid-cols-2 md:grid-cols-5 gap-4">
-            <div>
-              <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                Remaining ({formatMonthLabel(referenceMonth)})
-              </p>
-              <p className="font-mono text-base font-bold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-0.5">
-                {formatINR(summary.remainingBalance)}
-              </p>
+          {/* Selected Loan Summary Card */}
+          <div
+            data-testid="schedule-summary-card"
+            className="bg-white dark:bg-[#131122] border border-[#E7E5F2] dark:border-[#25213B] rounded-xl overflow-hidden"
+          >
+            {/* 6 Dedicated Metrics: 2x3 on mobile, 3x2 on tablet, 6x1 on desktop */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-px bg-[#E7E5F2] dark:bg-[#25213B]">
+              <div className="bg-white dark:bg-[#131122] p-3.5 sm:p-4">
+                <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] truncate">
+                  Remaining ({formatMonthLabel(referenceMonth)})
+                </p>
+                <p className="font-mono text-base font-bold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-1 whitespace-nowrap">
+                  {formatINR(summary.remainingBalance)}
+                </p>
+              </div>
+              <div className="bg-white dark:bg-[#131122] p-3.5 sm:p-4">
+                <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] truncate">
+                  Monthly EMI
+                </p>
+                <p className="font-mono text-base font-bold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-1 whitespace-nowrap">
+                  {formatINR(summary.currentEmi)}
+                </p>
+              </div>
+              <div className="bg-white dark:bg-[#131122] p-3.5 sm:p-4">
+                <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] truncate">
+                  Current ROI
+                </p>
+                <p className="font-mono text-base font-bold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-1 whitespace-nowrap">
+                  {summary.currentRoi.toFixed(2)}%
+                </p>
+              </div>
+              <div className="bg-white dark:bg-[#131122] p-3.5 sm:p-4">
+                <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] truncate">
+                  Payoff Date
+                </p>
+                <p className="font-mono text-base font-bold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-1 whitespace-nowrap">
+                  {summary.payoffLabel}
+                </p>
+              </div>
+              <div className="bg-white dark:bg-[#131122] p-3.5 sm:p-4">
+                <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] truncate">
+                  Original Interest
+                </p>
+                <p className="font-mono text-base font-bold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-1 whitespace-nowrap">
+                  {formatINR(summary.originalTotalInterest)}
+                </p>
+              </div>
+              <div className="bg-white dark:bg-[#131122] p-3.5 sm:p-4">
+                <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8] truncate">
+                  Updated Interest
+                </p>
+                <p className="font-mono text-base font-bold text-[#6D28D9] dark:text-[#A78BFA] tabular-nums mt-1 whitespace-nowrap">
+                  {formatINR(summary.updatedTotalInterest)}
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                Current EMI · ROI
-              </p>
-              <p className="font-mono text-base font-bold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-0.5">
-                {formatINR(summary.currentEmi)} · {summary.currentRoi.toFixed(2)}%
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                Original Interest
-              </p>
-              <p className="font-mono text-base font-bold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-0.5">
-                {formatINR(summary.originalTotalInterest)}
-              </p>
-            </div>
-            <div>
-              <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                Updated Interest
-              </p>
-              <p className="font-mono text-base font-bold text-[#6D28D9] dark:text-[#A78BFA] tabular-nums mt-0.5">
-                {formatINR(summary.updatedTotalInterest)}
-              </p>
-            </div>
-            <div className="col-span-2 md:col-span-1">
-              <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                Interest Saved · Payoff {summary.payoffLabel}
-              </p>
-              <p
-                className={`font-mono text-base font-bold tabular-nums mt-0.5 whitespace-nowrap ${
-                  summary.interestSaved >= 0
-                    ? 'text-[#059669] dark:text-[#34D399]'
-                    : 'text-[#E11D48] dark:text-[#FB7185]'
-                }`}
-              >
-                {formatINR(summary.interestSaved, true)}
-              </p>
+
+            {/* Balanced Bottom Strip: Interest Saved + Remaining Tenure */}
+            <div className="px-4 py-3 bg-[#F8F7FC]/80 dark:bg-[#0B0A14]/60 border-t border-[#E7E5F2] dark:border-[#25213B] flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                  Interest Saved
+                </p>
+                <p
+                  className={`font-mono text-base font-bold tabular-nums mt-0.5 whitespace-nowrap ${
+                    summary.interestSaved >= 0
+                      ? 'text-[#059669] dark:text-[#34D399]'
+                      : 'text-[#E11D48] dark:text-[#FB7185]'
+                  }`}
+                >
+                  {formatINR(summary.interestSaved, true)}
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <p className="text-[11px] font-medium text-[#64748B] dark:text-[#94A3B8]">
+                  Remaining Tenure
+                </p>
+                <p className="font-mono text-sm font-bold text-[#0F172A] dark:text-[#F8F7FC] tabular-nums mt-0.5 whitespace-nowrap">
+                  {summary.remainingMonths > 0
+                    ? `${formatDuration(summary.remainingMonths)} · ${summary.remainingMonths} EMIs`
+                    : 'Paid Off'}
+                </p>
+              </div>
             </div>
           </div>
         </>
@@ -303,27 +342,28 @@ export function ScheduleView({
       ) : subMode === 'ledger' ? (
         <section className="bg-white dark:bg-[#131122] border border-[#E7E5F2] dark:border-[#25213B] rounded-xl overflow-hidden">
           {/* Ledger Toolbar */}
-          <div className="p-4 border-b border-[#E7E5F2] dark:border-[#25213B] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <div className="p-3.5 sm:p-4 border-b border-[#E7E5F2] dark:border-[#25213B] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="grid grid-cols-4 sm:flex items-center gap-1 sm:gap-1.5 w-full sm:w-auto">
               {(
                 [
-                  { id: 'all', label: 'All Months' },
-                  { id: 'upcoming', label: 'Upcoming' },
-                  { id: 'past', label: 'Paid to Date' },
-                  { id: 'events', label: 'Rate / EMI / Prepay Events' },
+                  { id: 'all', mobileLabel: 'All', desktopLabel: 'All Months' },
+                  { id: 'upcoming', mobileLabel: 'Upcoming', desktopLabel: 'Upcoming' },
+                  { id: 'past', mobileLabel: 'Paid', desktopLabel: 'Paid to Date' },
+                  { id: 'events', mobileLabel: 'Events', desktopLabel: 'Rate / EMI / Prepay Events' },
                 ] as const
               ).map((f) => (
                 <button
                   key={f.id}
                   type="button"
                   onClick={() => setFilter(f.id)}
-                  className={`px-3 py-1.5 min-h-[34px] rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`px-2 sm:px-3 py-1.5 min-h-[36px] rounded-md text-xs font-semibold whitespace-nowrap text-center transition-colors cursor-pointer ${
                     filter === f.id
                       ? 'bg-[#6D28D9]/12 text-[#6D28D9] dark:bg-[#7C3AED]/20 dark:text-[#A78BFA]'
                       : 'text-[#64748B] dark:text-[#94A3B8] hover:text-[#0F172A] dark:hover:text-[#F8F7FC]'
                   }`}
                 >
-                  {f.label}
+                  <span className="sm:hidden">{f.mobileLabel}</span>
+                  <span className="hidden sm:inline">{f.desktopLabel}</span>
                 </button>
               ))}
             </div>
