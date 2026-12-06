@@ -151,6 +151,13 @@ function ModalBackdrop({
 }
 
 /* 1. Bulk ROI Update Modal */
+const BULK_ROI_PRESETS: Array<{ label: string; value: string; numeric: number }> = [
+  { label: '-0.50%', value: '-0.50', numeric: -0.5 },
+  { label: '-0.25%', value: '-0.25', numeric: -0.25 },
+  { label: '+0.25%', value: '0.25', numeric: 0.25 },
+  { label: '+0.50%', value: '0.50', numeric: 0.5 },
+];
+
 export function BulkRoiModal({
   loans,
   referenceMonth,
@@ -166,6 +173,9 @@ export function BulkRoiModal({
   const [effectiveMonth, setEffectiveMonth] = useState<string>(addMonths(referenceMonth, 1));
   const [delta, setDelta] = useState<string>('-0.25');
 
+  const parsedDelta = Number(delta);
+  const isValidDelta = delta.trim() !== '' && Number.isFinite(parsedDelta) && parsedDelta !== 0;
+
   const toggleId = (id: string) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
@@ -174,11 +184,14 @@ export function BulkRoiModal({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const numDelta = Number(delta);
-    if (!Number.isFinite(numDelta) || numDelta === 0 || selectedIds.length === 0) return;
-    onApply(selectedIds, effectiveMonth, numDelta);
+    if (!isValidDelta || selectedIds.length === 0) return;
+    onApply(selectedIds, effectiveMonth, parsedDelta);
     onClose();
   };
+
+  const formattedDeltaLabel = isValidDelta
+    ? `${parsedDelta > 0 ? '+' : ''}${Number(parsedDelta.toFixed(2))}%`
+    : '0%';
 
   return (
     <ModalBackdrop
@@ -189,10 +202,14 @@ export function BulkRoiModal({
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1">
+            <label
+              htmlFor="bulk-roi-month"
+              className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1"
+            >
               Effective Month
             </label>
             <input
+              id="bulk-roi-month"
               type="month"
               value={effectiveMonth}
               onChange={(e) => setEffectiveMonth(e.target.value)}
@@ -201,14 +218,19 @@ export function BulkRoiModal({
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1">
+            <label
+              htmlFor="bulk-roi-delta"
+              className="block text-xs font-medium text-[#64748B] dark:text-[#94A3B8] mb-1"
+            >
               Rate Delta (%)
             </label>
             <input
+              id="bulk-roi-delta"
+              data-testid="bulk-roi-delta-input"
               type="number"
               step="0.05"
               value={delta}
-              onChange={(e) => setDelta(e.target.value)}
+              onChange={(e) => setDelta(e.target.value.replace(/^\+/, ''))}
               required
               className="w-full px-3 py-2.5 rounded-lg border border-[#E7E5F2] dark:border-[#25213B] bg-[#F8F7FC] dark:bg-[#0B0A14] text-sm font-mono text-[#0F172A] dark:text-[#F8F7FC]"
             />
@@ -216,16 +238,24 @@ export function BulkRoiModal({
         </div>
 
         <div className="flex items-center gap-2">
-          {['-0.50', '-0.25', '+0.25', '+0.50'].map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              onClick={() => setDelta(preset)}
-              className="px-2.5 py-1.5 text-xs font-mono rounded-lg border border-[#E7E5F2] dark:border-[#25213B] text-[#334155] dark:text-[#CBD5E1] hover:border-[#6D28D9] cursor-pointer"
-            >
-              {preset}%
-            </button>
-          ))}
+          {BULK_ROI_PRESETS.map((preset) => {
+            const isActive = isValidDelta && Math.abs(parsedDelta - preset.numeric) < 1e-6;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => setDelta(preset.value)}
+                className={`px-2.5 py-1.5 min-h-[36px] text-xs font-mono font-semibold rounded-lg border transition-colors cursor-pointer ${
+                  isActive
+                    ? 'bg-[#6D28D9] border-[#6D28D9] text-white'
+                    : 'border-[#E7E5F2] dark:border-[#25213B] text-[#334155] dark:text-[#CBD5E1] hover:border-[#6D28D9]'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
         </div>
 
         <div>
@@ -265,10 +295,11 @@ export function BulkRoiModal({
           </button>
           <button
             type="submit"
-            disabled={selectedIds.length === 0}
+            data-testid="bulk-roi-submit-btn"
+            disabled={selectedIds.length === 0 || !isValidDelta}
             className="px-4 py-2.5 rounded-lg bg-[#6D28D9] text-white text-xs font-semibold hover:bg-[#5B21B6] disabled:opacity-40 cursor-pointer"
           >
-            Apply {Number(delta) > 0 ? `+${delta}%` : `${delta}%`} Delta
+            Apply {formattedDeltaLabel} Delta
           </button>
         </div>
       </form>
